@@ -16,9 +16,23 @@ class GeminiError(Exception):
     pass
 
 
+def pick_model(key):
+    """إذا لم يعد الموديل الافتراضي متاحًا نختار أحدث موديل «flash» متاح مجانًا تلقائيًا."""
+    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": key, "pageSize": 200}, timeout=30)
+    r.raise_for_status()
+    names = [m["name"].split("/", 1)[1] for m in r.json().get("models", [])
+             if "generateContent" in m.get("supportedGenerationMethods", [])]
+    def rank(n):
+        return ("flash" in n, "lite" not in n, "preview" not in n and "exp" not in n, n)
+    names = [n for n in names if "gemini" in n and "image" not in n and "tts" not in n and "embedding" not in n]
+    if not names:
+        raise GeminiError("لا يوجد موديل Gemini متاح لهذا المفتاح")
+    return sorted(names, key=rank)[-1]
+
+
 def ask(prompt, *, search=False, as_json=True, retries=4):
     """يرسل طلبًا إلى Gemini. search=True يفعّل بحث Google (للمعلومات الحديثة)."""
-    global _last_call, CALLS
+    global _last_call, CALLS, MODEL
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise GeminiError("GEMINI_API_KEY غير موجود")
@@ -36,6 +50,10 @@ def ask(prompt, *, search=False, as_json=True, retries=4):
         _last_call = time.time()
         r = requests.post(API.format(model=MODEL), params={"key": key}, json=body, timeout=120)
         CALLS += 1
+        if r.status_code == 404 and attempt == 0:
+            MODEL = pick_model(key)
+            print(f"الموديل غير متاح، تم التحويل إلى: {MODEL}")
+            continue
         if r.status_code in (429, 500, 503):
             time.sleep(20 * (attempt + 1))
             continue

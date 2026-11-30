@@ -215,11 +215,11 @@ ${c.summary ? `ما جمعناه حتى الآن: ${JSON.stringify(c.summary)}` 
 async function think(env, c, isAudio) {
   const contents = c.messages.map(m => ({ role: m.role === "model" ? "model" : "user", parts: [{ text: m.text }] }));
   if (isAudio) contents.push({ role: "user", parts: [{ text: "(ملاحظة للنظام: أرسل العميل رسالة صوتية لا يمكنك سماعها، اطلبي منه بلطف كتابة التفاصيل)" }] });
-  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt(env, c) }] }, contents, generationConfig: { temperature: 0.5, responseMimeType: "application/json" } }),
-  });
+  const body = JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt(env, c) }] }, contents, generationConfig: { temperature: 0.5, responseMimeType: "application/json" } });
+  const call = m => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${env.GEMINI_API_KEY}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  let model = env.GEMINI_MODEL || (await env.CONV.get("gemini:model")) || "gemini-2.5-flash";
+  let r = await call(model);
+  if (r.status === 404) { model = await pickModel(env); await env.CONV.put("gemini:model", model); r = await call(model); }
   if (!r.ok) throw new Error(`gemini ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const d = await r.json();
   const text = d.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "{}";
@@ -227,6 +227,17 @@ async function think(env, c, isAudio) {
   if (!["active", "qualified", "handover", "not_interested"].includes(out.status)) out.status = "active";
   if (out.summary) for (const k of Object.keys(out.summary)) if (!out.summary[k]) delete out.summary[k];
   return out;
+}
+
+async function pickModel(env) {
+  // الموديل الافتراضي لم يعد متاحًا: نختار أحدث موديل flash تلقائيًا
+  const d = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${env.GEMINI_API_KEY}`)).json();
+  const names = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.split("/")[1])
+    .filter(n => n.includes("gemini") && !/image|tts|embedding/.test(n));
+  const rank = n => [n.includes("flash"), !n.includes("lite"), !/preview|exp/.test(n), n];
+  names.sort((a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1; return 0; });
+  if (!names.length) throw new Error("no gemini model");
+  return names.at(-1);
 }
 
 // ---------------------------------------------------------------- إشعار صاحب المكتب
