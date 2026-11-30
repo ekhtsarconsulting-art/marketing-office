@@ -1,0 +1,430 @@
+"""دورة عمل واحدة للفريق. يشغّلها GitHub Actions تلقائيًا كل ساعتين.
+
+الاستخدام:
+    GEMINI_API_KEY=... DASHBOARD_USERS="majed:كلمة_سر" python agents/run.py
+    DASHBOARD_USERS="majed:كلمة_سر" python agents/run.py --demo   # بيانات تجريبية بدون Gemini
+"""
+import hashlib
+import json
+import os
+import sys
+import urllib.parse
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
+import gemini  # noqa: E402
+import store  # noqa: E402
+
+RIYADH = timezone(timedelta(hours=3))
+RUN_INTERVAL_HOURS = int(os.environ.get("RUN_INTERVAL_HOURS", "2"))
+TYPES = {"individual": "فرد", "developer": "شركة تطوير عقاري", "contractor": "شركة مقاولات", "government": "جهة حكومية", "other": "أخرى"}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def iso(dt=None):
+    return (dt or now()).isoformat()
+
+
+def lid(*parts):
+    return hashlib.sha1("|".join(p or "" for p in parts).encode()).hexdigest()[:12]
+
+
+class Office:
+    def __init__(self, state):
+        self.s = state
+        for m in config.TEAM:
+            default = "ترد على عملاء الواتساب فور وصول رسائلهم" if m["id"] == "whatsapp" else "في انتظار المهام"
+            self.s["agents"].setdefault(m["id"], {"status": "idle", "task": default, "done": 0})
+
+    def log(self, agent, text, kind="info"):
+        self.s["activity"].append({"t": iso(), "agent": agent, "text": text, "kind": kind})
+        print(f"[{agent}] {text}")
+
+    def work(self, agent, task):
+        a = self.s["agents"][agent]
+        a.update(status="working", task=task, since=iso())
+        self.log(agent, task)
+
+    def rest(self, agent, task="أنهى مهامه في هذه الدورة", done=0):
+        a = self.s["agents"][agent]
+        a.update(status="idle", task=task, last_active=iso())
+        a["done"] = a.get("done", 0) + done
+
+    def fail(self, agent, err):
+        self.s["agents"][agent].update(status="error", task=f"تعثّر: {str(err)[:120]}", last_active=iso())
+        self.log(agent, f"تعثّر: {str(err)[:200]}", "error")
+
+    # ---------------- أدوات ----------------
+    def seen(self, key):
+        return key in self.s["seen"]
+
+    def mark(self, key):
+        self.s["seen"].append(key)
+
+    def find_lead(self, name):
+        n = (name or "").strip().lower()
+        for l in self.s["leads"]:
+            if l["name"].strip().lower() == n:
+                return l
+        return None
+
+
+def google_news(query, days=3, limit=8):
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": f"{query} when:{days}d", "hl": "ar", "gl": "SA", "ceid": "SA:ar"}
+    )
+    r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+    r.raise_for_status()
+    items = []
+    for it in list(ET.fromstring(r.content).iter("item"))[:limit]:
+        items.append({
+            "title": (it.findtext("title") or "").strip(),
+            "url": (it.findtext("link") or "").strip(),
+            "date": it.findtext("pubDate") or "",
+            "source": (it.findtext("source") or "").strip(),
+        })
+    return items
+
+
+# ======================= الموظفون =======================
+
+def research_analyst(o):
+    """سارة: تقرأ الأخبار العقارية والإنشائية."""
+    o.work("research", "تقرأ أخبار المشاريع العقارية والإنشائية الجديدة")
+    news = []
+    for q in config.NEWS_QUERIES:
+        try:
+            for n in google_news(q):
+                if not o.seen(n["url"]):
+                    news.append(n)
+        except Exception as e:  # noqa: BLE001
+            o.log("research", f"تعذر البحث عن «{q}»: {e}", "error")
+    uniq = {n["url"]: n for n in news}
+    news = list(uniq.values())[:40]
+    o.log("research", f"وجدت {len(news)} خبرًا جديدًا عن مشاريع محتملة", "result")
+    o.rest("research", f"آخر قراءة: {len(news)} خبرًا جديدًا", len(news))
+    return news
+
+
+def tender_analyst(o):
+    """فهد: يرصد المنافسات الحكومية الصغيرة."""
+    o.work("tender", "يرصد المنافسات الحكومية المطروحة (اعتماد، الأمانات، البلديات)")
+    items = []
+    for q in config.TENDER_QUERIES:
+        try:
+            for n in google_news(q, days=7):
+                if not o.seen(n["url"]):
+                    n["tender"] = True
+                    items.append(n)
+        except Exception as e:  # noqa: BLE001
+            o.log("tender", f"تعذر البحث عن «{q}»: {e}", "error")
+    items = list({n["url"]: n for n in items}.values())[:20]
+    o.log("tender", f"رصدت {len(items)} خبر منافسة جديد", "result")
+    o.rest("tender", f"آخر رصد: {len(items)} منافسة جديدة", len(items))
+    return items
+
+
+EXTRACT_PROMPT = """أنت أخصائي توليد عملاء لمكتب استشارات هندسية في السعودية يقدم: {services}.
+هذه عناوين أخبار حديثة. استخرج منها فقط الجهات التي قد تحتاج خدماتنا الآن أو قريبًا
+(مالك مشروع، مطور عقاري، مقاول فاز بعقد، جهة حكومية طرحت منافسة تصميم/إشراف).
+تجاهل الأخبار العامة والاقتصادية التي لا تخص مشروعًا محددًا، وتجاهل الشركات العملاقة جدًا (مثل أرامكو ونيوم وروشن) لأنها لا تتعامل عادة مع المكاتب الصغيرة.
+
+الأخبار:
+{news}
+
+أعد JSON فقط بهذا الشكل:
+[{{"news_index": رقم الخبر, "name": "اسم الجهة", "type": "developer|contractor|government|individual|other",
+  "project": "وصف المشروع باختصار", "city": "المدينة أو فارغ",
+  "signal": "لماذا هذه فرصة لنا (جملة)", "services": ["الخدمات المناسبة من قائمتنا"]}}]
+أعد [] إذا لا يوجد شيء مناسب."""
+
+
+def lead_gen_specialist(o, news):
+    """نورة: تحول الأخبار إلى عملاء محتملين + تبحث مباشرة عن عملاء."""
+    new_leads = []
+    if news:
+        o.work("leadgen", f"تستخرج العملاء المحتملين من {len(news)} خبرًا")
+        listing = "\n".join(f"{i}. {n['title']} ({n['source']})" for i, n in enumerate(news))
+        try:
+            rows, _ = gemini.ask(EXTRACT_PROMPT.format(services="، ".join(config.COMPANY["services"]), news=listing))
+            for r in rows if isinstance(rows, list) else []:
+                idx = r.get("news_index")
+                src = news[idx] if isinstance(idx, int) and 0 <= idx < len(news) else {}
+                if src.get("tender"):
+                    r["type"] = "government" if r.get("type") in (None, "", "other") else r["type"]
+                new_leads.append({**r, "source_url": src.get("url", ""), "source_title": src.get("title", "")})
+        except Exception as e:  # noqa: BLE001
+            o.fail("leadgen", e)
+            return new_leads
+        for n in news:
+            o.mark(n["url"])
+
+    # بحث مباشر متناوب
+    q = config.LEADGEN_SEARCHES[o.s["run_count"] % len(config.LEADGEN_SEARCHES)]
+    o.work("leadgen", f"تبحث في المواقع: {q[:70]}…")
+    prompt = f"""ابحث في الويب عن: {q}
+نحن مكتب استشارات هندسية يقدم: {"، ".join(config.COMPANY["services"])}.
+أعطني حتى 5 فرص حقيقية حديثة (آخر 60 يومًا) مع رابط المصدر لكل واحدة. لا تخترع أسماء أو روابط.
+أعد JSON فقط: [{{"name": "...", "type": "developer|contractor|government|individual|other", "project": "...", "city": "...",
+"signal": "...", "services": ["..."], "source_url": "...", "website": "الموقع الرسمي إن وجد"}}]"""
+    try:
+        rows, sources = gemini.ask(prompt, search=True)
+        for r in rows if isinstance(rows, list) else []:
+            if not r.get("source_url") and sources:
+                r["source_url"] = sources[0]["url"]
+            r["source_title"] = "بحث مباشر"
+            new_leads.append(r)
+    except Exception as e:  # noqa: BLE001
+        o.log("leadgen", f"تعذر البحث المباشر: {e}", "error")
+    o.log("leadgen", f"حددت {len(new_leads)} عميلًا محتملًا", "result")
+    o.rest("leadgen", f"آخر دورة: {len(new_leads)} عميلًا محتملًا", len(new_leads))
+    return new_leads
+
+
+def crm_coordinator(o, rows):
+    """هيا: تمنع التكرار وتضيف العملاء الجدد للقائمة."""
+    o.work("crm", f"تنظم {len(rows)} سجلًا وتحذف المكرر")
+    added = []
+    for r in rows:
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        existing = o.find_lead(name)
+        if existing:
+            if r.get("project") and r["project"] not in existing.get("history", []):
+                existing.setdefault("history", []).append(r["project"])
+                existing["updated_at"] = iso()
+            continue
+        lead = {
+            "id": lid(name, r.get("project")),
+            "name": name,
+            "type": r.get("type") if r.get("type") in TYPES else "other",
+            "project": r.get("project", ""),
+            "city": r.get("city", ""),
+            "signal": r.get("signal", ""),
+            "services": r.get("services", []),
+            "source_url": r.get("source_url", ""),
+            "source_title": r.get("source_title", ""),
+            "website": r.get("website", ""),
+            "decision_makers": [],
+            "score": None,
+            "stage": "new",
+            "created_at": iso(),
+            "updated_at": iso(),
+        }
+        o.s["leads"].append(lead)
+        added.append(lead)
+    o.log("crm", f"أضفت {len(added)} عميلًا جديدًا (المجموع {len(o.s['leads'])})", "result")
+    o.rest("crm", f"القائمة فيها {len(o.s['leads'])} عميلًا", len(added))
+    return added
+
+
+QUALIFY_PROMPT = """أنت أخصائي تأهيل عملاء لمكتب استشارات هندسية سعودي صغير يقدم: {services}.
+قيّم كل عميل محتمل من 0 إلى 100 حسب: حاجته الفعلية لخدماتنا الآن، توقيت المشروع (مبكر = أفضل لأن التصميم والرخص تأتي أولًا)،
+وحجمه المناسب لمكتب صغير/متوسط، وإمكانية الوصول لصاحب القرار.
+العملاء:
+{leads}
+أعد JSON فقط: [{{"id": "...", "score": رقم, "reason": "سبب مختصر", "interest": "مرتفع|متوسط|منخفض"}}]"""
+
+
+def qualification_specialist(o):
+    """ريم: تقيّم العملاء غير المقيّمين."""
+    pending = [l for l in o.s["leads"] if l.get("score") is None][:25]
+    if not pending:
+        o.rest("qualify", "لا يوجد عملاء جدد للتقييم")
+        return
+    o.work("qualify", f"تقيّم مدى اهتمام {len(pending)} عميلًا محتملًا")
+    data = [{"id": l["id"], "name": l["name"], "type": TYPES[l["type"]], "project": l["project"], "city": l["city"], "signal": l["signal"]} for l in pending]
+    try:
+        rows, _ = gemini.ask(QUALIFY_PROMPT.format(services="، ".join(config.COMPANY["services"]), leads=json.dumps(data, ensure_ascii=False)))
+    except Exception as e:  # noqa: BLE001
+        o.fail("qualify", e)
+        return
+    by_id = {l["id"]: l for l in pending}
+    n = 0
+    for r in rows if isinstance(rows, list) else []:
+        l = by_id.get(r.get("id"))
+        if l:
+            l.update(score=int(r.get("score") or 0), score_reason=r.get("reason", ""), interest=r.get("interest", ""), updated_at=iso())
+            if l["stage"] == "new":
+                l["stage"] = "qualified"
+            n += 1
+    hot = sum(1 for l in pending if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE)
+    o.log("qualify", f"قيّمت {n} عميلًا، منهم {hot} باهتمام مرتفع", "result")
+    o.rest("qualify", f"آخر تقييم: {hot} فرصة قوية", n)
+
+
+INTEL_PROMPT = """ابحث في الويب (المصادر العامة فقط: الموقع الرسمي، الأخبار، صفحات لينكدإن العامة الظاهرة في نتائج البحث، السجلات العامة) عن:
+الجهة: {name} — {type} — {city}
+المشروع: {project}
+أريد: الموقع الرسمي، أصحاب القرار المناسبين لشراء خدمات تصميم/رخص/إشراف هندسي (الرئيس التنفيذي، مدير المشاريع، مدير المشتريات، المالك)،
+وقنوات التواصل الرسمية العامة (بريد الشركة، هاتف الشركة).
+لا تخترع أسماء أو روابط. إذا لم تجد اسمًا مؤكدًا اترك القائمة فارغة.
+أعد JSON فقط: {{"website": "...", "company_email": "...", "company_phone": "...",
+"decision_makers": [{{"name": "...", "title": "...", "linkedin": "رابط إن ظهر في البحث", "source": "رابط المصدر"}}]}}"""
+
+
+def sales_intel_researcher(o):
+    """عبدالله: يحدد أصحاب القرار لأقوى الفرص."""
+    todo = sorted(
+        [l for l in o.s["leads"] if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and not l.get("intel_done") and l["type"] != "individual"],
+        key=lambda l: -(l.get("score") or 0),
+    )[: config.INTEL_PER_RUN]
+    if not todo:
+        o.rest("intel", "لا توجد فرص جديدة تحتاج بحثًا")
+        return
+    for l in todo:
+        o.work("intel", f"يبحث عن أصحاب القرار في «{l['name']}»")
+        try:
+            r, sources = gemini.ask(INTEL_PROMPT.format(name=l["name"], type=TYPES[l["type"]], city=l["city"], project=l["project"]), search=True)
+        except Exception as e:  # noqa: BLE001
+            o.fail("intel", e)
+            return
+        r = r if isinstance(r, dict) else {}
+        l["website"] = l.get("website") or r.get("website", "")
+        l["contact"] = {"email": r.get("company_email", ""), "phone": r.get("company_phone", "")}
+        l["decision_makers"] = [d for d in r.get("decision_makers", []) if d.get("name")][:4]
+        l["intel_sources"] = sources[:5]
+        l["intel_done"] = True
+        l["updated_at"] = iso()
+        o.log("intel", f"«{l['name']}»: وجدت {len(l['decision_makers'])} من أصحاب القرار", "result")
+    o.rest("intel", f"آخر بحث: {len(todo)} جهات", len(todo))
+
+
+OUTREACH_PROMPT = """أنت أخصائي تواصل تسويقي في {company} (مكتب استشارات هندسية سعودي) يقدم: {services}.
+اكتب رسالة تواصل أولى قصيرة ومهنية ومخصصة لكل عميل أدناه، بالعربية الفصحى المهذبة، دون مبالغة أو وعود غير واقعية.
+اذكر المشروع/السبب المحدد الذي جعلنا نتواصل، والخدمة المناسبة، واطلب مكالمة قصيرة أو اجتماعًا. لا تزد عن 90 كلمة للبريد و50 للينكدإن.
+التوقيع: {signature} {contact}
+العملاء:
+{leads}
+أعد JSON فقط: [{{"id": "...", "to_name": "اسم صاحب القرار أو فارغ", "email_subject": "...", "email_body": "...", "linkedin_note": "...", "whatsapp": "..."}}]"""
+
+
+def outreach_specialist(o):
+    """سلطان: يكتب مسودات التواصل (لا يرسل شيئًا)."""
+    todo = [
+        l for l in o.s["leads"]
+        if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and not l.get("draft") and (l.get("intel_done") or l["type"] == "individual")
+    ][:6]
+    if not todo:
+        o.rest("outreach", "لا توجد مسودات جديدة مطلوبة")
+        return
+    o.work("outreach", f"يكتب {len(todo)} مسودة تواصل لمراجعتك")
+    c = config.COMPANY
+    contact = " | ".join(x for x in (c.get("phone"), c.get("email"), c.get("website")) if x)
+    data = [{"id": l["id"], "name": l["name"], "project": l["project"], "signal": l["signal"], "services": l["services"],
+             "decision_makers": l.get("decision_makers", [])[:2]} for l in todo]
+    try:
+        rows, _ = gemini.ask(OUTREACH_PROMPT.format(company=c["name"], services="، ".join(c["services"]), signature=c["signature"],
+                                                    contact=contact, leads=json.dumps(data, ensure_ascii=False)))
+    except Exception as e:  # noqa: BLE001
+        o.fail("outreach", e)
+        return
+    by_id = {l["id"]: l for l in todo}
+    n = 0
+    for r in rows if isinstance(rows, list) else []:
+        l = by_id.get(r.get("id"))
+        if l:
+            l["draft"] = {k: r.get(k, "") for k in ("to_name", "email_subject", "email_body", "linkedin_note", "whatsapp")}
+            wa = (c.get("whatsapp") or "").strip().lstrip("+")
+            if wa:
+                link = f"https://wa.me/{wa}?text=" + urllib.parse.quote(f"السلام عليكم، بخصوص {l['project'] or 'مشروعنا'}")
+                l["draft"]["email_body"] = (l["draft"]["email_body"] or "").rstrip() + f"\n\nللتواصل السريع عبر واتساب: {link}"
+                l["draft"]["linkedin_note"] = (l["draft"]["linkedin_note"] or "").rstrip() + f" واتساب: wa.me/{wa}"
+            l["draft"]["created_at"] = iso()
+            l["stage"] = "drafted"
+            l["updated_at"] = iso()
+            n += 1
+    o.log("outreach", f"جهزت {n} مسودة بانتظار موافقتك", "result")
+    o.rest("outreach", f"{n} مسودة بانتظار موافقتك", n)
+
+
+def worker_auth():
+    name, pw = next(iter(store.users_from_env().items()), ("", ""))
+    return {"x-dashboard-user": urllib.parse.quote(name), "x-dashboard-password": pw}
+
+
+def send_report_whatsapp(o, date, text):
+    """يرسل التقرير لموظفة الواتساب لتوصله لك مجانًا (إن كانت مفعّلة)."""
+    url = os.environ.get("WHATSAPP_WORKER_URL", "").rstrip("/")
+    if not url:
+        return
+    try:
+        r = requests.post(f"{url}/api/report", json={"date": date, "text": text},
+                          headers=worker_auth(), timeout=30)
+        r.raise_for_status()
+        o.log("bdm", "أرسل التقرير اليومي لك على واتساب", "result")
+    except Exception as e:  # noqa: BLE001
+        o.log("bdm", f"تعذر إرسال التقرير على واتساب: {e}", "error")
+
+
+def bd_manager(o, phase):
+    """خالد: يوزع المهام ويكتب التقرير اليومي."""
+    if phase == "start":
+        o.work("bdm", f"يبدأ الدورة رقم {o.s['run_count']} ويوزع المهام على الفريق")
+        return
+    leads = o.s["leads"]
+    hot = sorted([l for l in leads if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE], key=lambda l: -(l.get("score") or 0))
+    drafts = [l for l in leads if l.get("stage") == "drafted"]
+    local = now().astimezone(RIYADH)
+    today = local.date().isoformat()
+    has_today = any(r["date"] == today for r in o.s["reports"])
+    if local.hour >= config.DAILY_REPORT_HOUR and not has_today:
+        o.work("bdm", "يكتب التقرير اليومي")
+        since = (now() - timedelta(days=1)).isoformat()
+        new = [l for l in leads if l["created_at"] >= since]
+        data = [{"name": l["name"], "type": TYPES[l["type"]], "project": l["project"], "score": l.get("score"), "stage": l["stage"]} for l in new[:30]]
+        prompt = f"""أنت مدير تطوير أعمال في مكتب استشارات هندسية. اكتب تقريرًا يوميًا قصيرًا لصاحب المكتب (أقل من 150 كلمة، نقاط):
+أبرز الفرص الجديدة في آخر 24 ساعة، أفضل 3 فرص يجب التواصل معها اليوم ولماذا، وتوصية واحدة.
+العملاء الجدد: {json.dumps(data, ensure_ascii=False)}
+عدد المسودات بانتظار الموافقة: {len(drafts)}"""
+        try:
+            text, _ = gemini.ask(prompt, as_json=False)
+            o.s["reports"].append({"date": today, "text": text.strip()})
+            o.log("bdm", "كتب التقرير اليومي", "result")
+            send_report_whatsapp(o, today, text.strip())
+        except Exception as e:  # noqa: BLE001
+            o.log("bdm", f"تعذر كتابة التقرير: {e}", "error")
+    o.log("bdm", f"انتهت الدورة: {len(hot)} فرصة قوية، {len(drafts)} مسودة بانتظارك", "result")
+    o.rest("bdm", f"يراجع {len(hot)} فرصة قوية و{len(drafts)} مسودة", 1)
+
+
+# ======================= التشغيل =======================
+
+def run():
+    users = store.users_from_env()
+    if not users:
+        sys.exit("أضف DASHBOARD_USERS (سطر لكل مستخدم: الاسم:كلمة_المرور)")
+    state = store.load(users)
+    state["run_count"] += 1
+    o = Office(state)
+    try:
+        bd_manager(o, "start")
+        news = research_analyst(o) + tender_analyst(o)
+        rows = lead_gen_specialist(o, news)
+        crm_coordinator(o, rows)
+        qualification_specialist(o)
+        sales_intel_researcher(o)
+        outreach_specialist(o)
+        bd_manager(o, "end")
+    finally:
+        state["last_run"] = {"at": iso(), "gemini_calls": gemini.CALLS}
+        state["whatsapp_url"] = os.environ.get("WHATSAPP_WORKER_URL", "").rstrip("/")
+        state["next_run_at"] = iso(now() + timedelta(hours=RUN_INTERVAL_HOURS))
+        store.save(state, users)
+        print(f"تم. طلبات Gemini في هذه الدورة: {gemini.CALLS}")
+
+
+if __name__ == "__main__":
+    if "--demo" in sys.argv:
+        import demo
+        demo.build(store.users_from_env() or {"admin": "demo"})
+    else:
+        run()

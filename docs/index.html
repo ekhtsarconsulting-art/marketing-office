@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>المكتب الافتراضي · فريق التسويق</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+<style>
+:root{
+  --navy:#1d2b44; --navy2:#16223a; --carpet:#22324f; --wall:#e9edf2; --wall2:#d7dde6;
+  --desk:#f7f8fa; --desk-edge:#c9d0da; --ink:#1b2333; --muted:#6b7686; --line:#e3e7ee;
+  --blue:#3b6fd8; --green:#1f9d6a; --amber:#d48a12; --red:#d0453b; --card:#fff; --bg:#f3f5f9;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;font-family:Tajawal,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button{font-family:inherit;cursor:pointer}
+/* ---------- قفل ---------- */
+#lock{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#1d2b44,#2c4570)}
+#lock form{background:#fff;padding:32px;border-radius:18px;width:min(360px,90vw);box-shadow:0 20px 60px #0005;text-align:center}
+#lock h1{margin:0 0 6px;font-size:22px} #lock p{margin:0 0 18px;color:var(--muted);font-size:14px}
+#lock input{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:10px;font-size:16px;font-family:inherit;text-align:center}
+#lock button{margin-top:12px;width:100%;padding:12px;border:0;border-radius:10px;background:var(--blue);color:#fff;font-size:16px;font-weight:700}
+#lock input[type=checkbox]{width:auto}
+#lock label{display:flex;gap:6px;justify-content:center;align-items:center;margin-top:10px;font-size:13px;color:var(--muted)}
+#lockErr{color:var(--red);font-size:14px;min-height:20px;margin-top:8px}
+/* ---------- رأس ---------- */
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 22px;background:#fff;border-bottom:1px solid var(--line)}
+header h1{font-size:20px;margin:0;font-weight:800}
+header .sub{color:var(--muted);font-size:13px}
+.pills{display:flex;gap:8px;flex-wrap:wrap}
+.pill{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px}
+.pill b{font-weight:800}
+.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);margin-left:6px;animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 #1f9d6a88}70%{box-shadow:0 0 0 8px #1f9d6a00}100%{box-shadow:0 0 0 0 #1f9d6a00}}
+.demo{background:#fff4dc;color:#8a5a00;border-color:#f1d9a0}
+/* ---------- المكتب ---------- */
+.office-wrap{padding:18px 22px 0}
+.office{position:relative;border-radius:22px;overflow:hidden;box-shadow:0 18px 50px #1d2b4426;max-width:1280px;margin:0 auto}
+.wall{height:150px;background:linear-gradient(var(--wall),var(--wall2));position:relative;border-bottom:10px solid #b9c2cf}
+.window{position:absolute;top:22px;width:200px;height:96px;background:linear-gradient(160deg,#cfe6ff,#9fc6ef);border:6px solid #fff;border-radius:4px;box-shadow:inset 0 0 0 2px #b8c7d8}
+.window::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 49%,#fff 49%,#fff 51%,transparent 51%)}
+.clock{position:absolute;top:30px;width:52px;height:52px;border-radius:50%;background:#fff;border:5px solid var(--red)}
+.clock i{position:absolute;left:50%;bottom:50%;width:3px;background:var(--ink);transform-origin:bottom center;border-radius:2px}
+.shelf{position:absolute;top:18px;width:120px;height:110px;background:#fff;border:3px solid #cfd6df;border-radius:4px;display:grid;grid-template-rows:repeat(3,1fr);padding:6px;gap:6px}
+.shelf div{display:flex;gap:3px;align-items:flex-end;border-bottom:3px solid #cfd6df}
+.shelf span{display:block;width:10px;border-radius:2px}
+.ac{position:absolute;top:14px;width:120px;height:34px;background:#fff;border-radius:8px;box-shadow:0 3px 0 #cfd6df}
+.sign{position:absolute;top:44px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:8px 18px;border-radius:10px;font-weight:800;font-size:15px;white-space:nowrap}
+.floor{background:radial-gradient(ellipse at 50% 0%,#2a3d60,var(--carpet) 60%,var(--navy2));padding:34px 24px 30px;display:grid;grid-template-columns:repeat(4,1fr);gap:46px 22px;
+  background-image:radial-gradient(ellipse at 50% 0%,#2a3d6099,transparent 70%),repeating-linear-gradient(45deg,#ffffff05 0 2px,transparent 2px 14px);background-color:var(--carpet)}
+.desk{position:relative;display:flex;flex-direction:column;align-items:center;cursor:pointer}
+.desk.manager{grid-column:span 1}
+.bubble{position:relative;background:#fff;border-radius:14px;padding:8px 12px;font-size:12.5px;line-height:1.5;min-height:44px;width:100%;max-width:240px;box-shadow:0 6px 16px #0003;margin-bottom:10px;transition:all .3s}
+.bubble::after{content:"";position:absolute;bottom:-8px;right:50%;transform:translateX(50%);border:8px solid transparent;border-top-color:#fff;border-bottom:0}
+.bubble .st{display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:6px;background:#9aa3b2}
+.desk.working .bubble{box-shadow:0 0 0 2px var(--green),0 6px 16px #0003}
+.desk.working .bubble .st{background:var(--green);animation:pulse 1.4s infinite}
+.desk.error .bubble .st{background:var(--red)}
+.desk.error .bubble{box-shadow:0 0 0 2px var(--red),0 6px 16px #0003}
+.desk svg{width:100%;max-width:210px;height:auto;filter:drop-shadow(0 12px 10px #0006)}
+.nameplate{margin-top:6px;background:#ffffff14;border:1px solid #ffffff22;color:#fff;border-radius:10px;padding:6px 10px;text-align:center;width:100%;max-width:220px}
+.nameplate b{display:block;font-size:14px}
+.nameplate small{display:block;color:#c8d3e6;font-size:11.5px}
+.nameplate em{display:inline-block;margin-top:3px;font-style:normal;font-size:11px;color:#9fb3d4}
+/* حركة الكتابة */
+.desk.working .hand{animation:type .35s infinite alternate}
+.desk.working .hand.r{animation-delay:.17s}
+@keyframes type{from{transform:translateY(0)}to{transform:translateY(-3px)}}
+.desk.working .screen{animation:glow 2s infinite alternate}
+@keyframes glow{from{fill:#2d6cdf}to{fill:#4a8bf5}}
+.desk .head{transition:transform .4s}
+.desk.idle .head{animation:breathe 4s infinite ease-in-out}
+@keyframes breathe{50%{transform:translateY(1px)}}
+/* ---------- المكتب ثلاثي الأبعاد ---------- */
+#office3d{position:relative;height:min(68vh,720px);min-height:440px;border-radius:22px;overflow:hidden;box-shadow:0 18px 50px #1d2b4440;max-width:1280px;margin:0 auto;background:#16223a;touch-action:none}
+#office3d canvas{display:block;width:100%;height:100%;cursor:grab}
+#office3d canvas:active{cursor:grabbing}
+.o3-labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+.o3-lbl{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;will-change:transform;transform-origin:50% 100%}
+.o3-bub{max-width:230px;background:#fff;color:var(--ink);font-size:12.5px;line-height:1.5;padding:7px 11px;border-radius:12px;box-shadow:0 6px 18px #0005;position:relative;opacity:0;transform:translateY(6px) scale(.96);transition:opacity .35s,transform .35s;text-align:center}
+.o3-bub::after{content:"";position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);border:7px solid transparent;border-top-color:#fff;border-bottom:0}
+.o3-lbl.bub-on .o3-bub{opacity:1;transform:none}
+.o3-lbl[data-state=working] .o3-bub{box-shadow:0 0 0 2px #22c55e,0 6px 18px #0005}
+.o3-lbl[data-state=error] .o3-bub{box-shadow:0 0 0 2px #ef4444,0 6px 18px #0005}
+.o3-name{background:#0f172acc;backdrop-filter:blur(6px);color:#fff;border:1px solid #ffffff22;border-radius:9px;padding:3px 9px;text-align:center;white-space:nowrap}
+.o3-name b{display:block;font-size:13px}.o3-name span{display:block;font-size:10.5px;color:#cbd5e1}
+.o3-lbl.sel .o3-name{background:#1f9d6a;border-color:#1f9d6a}
+.o3-tools{position:absolute;top:12px;left:12px;display:flex;gap:6px;z-index:5}
+.o3-tools button{background:#0f172acc;color:#fff;border:1px solid #ffffff26;border-radius:10px;padding:7px 12px;font-size:13px;font-weight:700;backdrop-filter:blur(6px)}
+.o3-tools button.on{background:#1f9d6a}
+.o3-hint{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:#0f172a99;color:#cbd5e1;font-size:12px;padding:5px 12px;border-radius:999px;z-index:5;pointer-events:none}
+.o3-info{position:absolute;top:12px;right:12px;width:min(300px,80%);background:#fff;border-radius:14px;padding:14px;box-shadow:0 12px 30px #0006;z-index:5;font-size:14px}
+.o3-info h3{margin:0;font-size:17px}.o3-info small{color:var(--muted)}
+.o3-info p{margin:10px 0;line-height:1.6}
+.o3-info .x{position:absolute;top:8px;left:10px;border:0;background:none;font-size:18px;color:var(--muted)}
+.wa{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:#fff;margin-bottom:12px}
+.wa h3{margin:0;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chip{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;background:var(--bg);border:1px solid var(--line)}
+.chip.qualified{background:#dcfce7;border-color:#86efac;color:#166534}.chip.handover{background:#fef3c7;border-color:#fcd34d;color:#92400e}
+.chip.active{background:#dbeafe;border-color:#93c5fd;color:#1e40af}.chip.not_interested,.chip.opted_out,.chip.done{color:var(--muted)}
+.wa dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px 14px;margin:10px 0;font-size:13.5px}
+.wa dt{color:var(--muted);font-size:12px}.wa dd{margin:0;font-weight:700}
+.chat{background:#efeae2;border-radius:12px;padding:10px;max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.chat div{max-width:78%;padding:6px 10px;border-radius:10px;font-size:13.5px;line-height:1.6;white-space:pre-wrap}
+.chat .user{background:#fff;align-self:flex-start}.chat .model{background:#d9fdd3;align-self:flex-end}
+.wa-start{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.wa-start input{padding:7px 10px;border:1px solid var(--line);border-radius:9px;font-family:inherit;direction:ltr;width:170px}
+.wa-msg{font-size:13px}
+/* ---------- اللوحات ---------- */
+main{max-width:1280px;margin:0 auto;padding:22px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tab{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 16px;font-size:14px;font-weight:700;color:var(--muted)}
+.tab.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.tab .n{display:inline-block;background:#ffffff26;border-radius:999px;padding:0 7px;margin-right:6px;font-size:12px}
+.tab:not(.on) .n{background:var(--bg)}
+.panel{display:none}.panel.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.filters input,.filters select{padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-family:inherit;font-size:14px;background:#fff}
+.filters input{flex:1;min-width:180px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:right;color:var(--muted);font-weight:700;font-size:12.5px;padding:10px;border-bottom:1px solid var(--line)}
+td{padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.row{cursor:pointer} tr.row:hover td{background:#f8fafc}
+.score{display:inline-block;min-width:42px;text-align:center;border-radius:8px;padding:3px 8px;font-weight:800;color:#fff}
+.tag{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;background:var(--bg);border:1px solid var(--line);margin:1px}
+.stage{font-size:12px;font-weight:700}
+.detail td{background:#fafbfd}
+.detail h4{margin:4px 0 6px;font-size:13px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+a{color:var(--blue)}
+.draft{border:1px solid var(--line);border-radius:14px;padding:16px;background:#fff;margin-bottom:14px}
+.draft.sent{opacity:.55}
+.draft h3{margin:0 0 4px;font-size:16px}
+.draft .meta{color:var(--muted);font-size:13px;margin-bottom:10px}
+.draft pre{white-space:pre-wrap;font-family:inherit;background:var(--bg);border-radius:10px;padding:12px;margin:6px 0;font-size:14px;line-height:1.7}
+.draft .ch{font-size:12px;font-weight:800;color:var(--muted);margin-top:10px}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 12px;font-size:13px;font-weight:700;color:var(--ink);text-decoration:none}
+.btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+.log{max-height:560px;overflow:auto}
+.log div{display:flex;gap:10px;padding:8px 4px;border-bottom:1px solid var(--line);font-size:14px}
+.log time{color:var(--muted);font-size:12px;min-width:92px}
+.log .who{font-weight:800;min-width:72px}
+.log .result{color:var(--green)} .log .error{color:var(--red)}
+.report pre{white-space:pre-wrap;font-family:inherit;font-size:15px;line-height:1.9;margin:0}
+.empty{color:var(--muted);text-align:center;padding:30px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0}
+@media(max-width:1000px){.floor{grid-template-columns:repeat(2,1fr)}.grid2{grid-template-columns:1fr}.window.w2,.shelf{display:none}}
+@media(max-width:560px){.floor{grid-template-columns:1fr 1fr;gap:30px 10px;padding:24px 10px}.bubble{font-size:11px}.wall{height:120px}.window{width:120px}.hide-sm{display:none}}
+</style>
+</head>
+<body>
+
+<div id="lock">
+  <form id="lockForm">
+    <h1>🏢 المكتب الافتراضي</h1>
+    <p>سجّل الدخول إلى لوحة المتابعة</p>
+    <input id="user" type="text" autocomplete="username" placeholder="اسم المستخدم" required style="margin-bottom:8px">
+    <input id="pw" type="password" autocomplete="current-password" placeholder="كلمة المرور" required>
+    <label><input id="remember" type="checkbox" checked> تذكرني على هذا الجهاز</label>
+    <button>دخول</button>
+    <div id="lockErr"></div>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <div>
+      <h1>المكتب الافتراضي · فريق التسويق والتطوير</h1>
+      <div class="sub" id="sub"></div>
+    </div>
+    <div class="pills"><span id="pills" class="pills"></span><span class="pill">👤 <b id="whoami"></b></span><button class="pill" id="logout" style="cursor:pointer">خروج</button></div>
+  </header>
+
+  <div class="office-wrap">
+    <div id="office3d" hidden>
+      <div class="o3-tools"><button id="o3Home">عرض عام</button><button id="o3Tour">جولة تلقائية</button></div>
+      <div class="o3-hint">اسحب للدوران · قرّب بالعجلة أو الأصابع · اضغط على أي موظف</div>
+      <div class="o3-info" id="o3Info" hidden></div>
+    </div>
+    <div class="office" id="office2d">
+      <div class="wall">
+        <div class="window" style="right:4%"></div>
+        <div class="window w2" style="right:22%"></div>
+        <div class="sign">قسم التطوير · فريق التسويق والبحث</div>
+        <div class="ac" style="left:26%"></div>
+        <div class="clock" style="left:20%"><i id="hh" style="height:14px"></i><i id="mm" style="height:19px"></i></div>
+        <div class="shelf" style="left:4%" id="shelf"></div>
+      </div>
+      <div class="floor" id="floor"></div>
+    </div>
+  </div>
+
+  <main>
+    <div class="tabs" id="tabs">
+      <button class="tab on" data-p="leads">العملاء المحتملون <span class="n" id="nLeads">0</span></button>
+      <button class="tab" data-p="drafts">مسودات بانتظار موافقتك <span class="n" id="nDrafts">0</span></button>
+      <button class="tab" data-p="wa">محادثات واتساب <span class="n" id="nWa">0</span></button>
+      <button class="tab" data-p="log">سجل العمليات</button>
+      <button class="tab" data-p="report">التقرير اليومي</button>
+    </div>
+
+    <section class="panel on" id="p-leads">
+      <div class="card">
+        <div class="filters">
+          <input id="q" placeholder="ابحث باسم الجهة أو المشروع أو المدينة">
+          <select id="fType"><option value="">كل الفئات</option></select>
+          <select id="fMin"><option value="0">كل الدرجات</option><option value="60" selected>60+ (قوية)</option><option value="80">80+ (ساخنة)</option></select>
+        </div>
+        <table>
+          <thead><tr><th>الدرجة</th><th>الجهة</th><th class="hide-sm">الفئة</th><th>المشروع</th><th class="hide-sm">المدينة</th><th class="hide-sm">المرحلة</th></tr></thead>
+          <tbody id="leadRows"></tbody>
+        </table>
+        <p class="note">اضغط على أي صف لعرض أصحاب القرار ومصادر المعلومة.</p>
+      </div>
+    </section>
+
+    <section class="panel" id="p-drafts"><div id="draftList"></div>
+      <p class="note">لا يرسل الفريق أي رسالة بنفسه. راجع المسودة، ثم أرسلها من بريدك أو حسابك، واضغط «تم الإرسال» لتتبعها.</p>
+    </section>
+    <section class="panel" id="p-wa"><div id="waList"></div>
+      <p class="note">لمى ترد مجانًا على كل من يراسل رقم الأعمال (الرابط موجود في كل مسودة بريد ولينكدإن)، وتجمع تفاصيل المشروع، وترسل لك الملخص.</p>
+    </section>
+    <section class="panel" id="p-log"><div class="card log" id="logList"></div></section>
+    <section class="panel" id="p-report"><div class="card report" id="reportBox"></div></section>
+  </main>
+</div>
+
+<script>
+const TEAM=[
+ {id:"bdm",name:"خالد",title:"مدير تطوير الأعمال",en:"Business Development Manager",f:0,shirt:"#ffffff",tie:"#1d4ed8",hair:"#2b1d14",chair:"#1d4ed8",suit:"#1f2a44",
+  top:"#f8fafc",pants:"#f8fafc",thobe:1,headwear:"shemagh",red:1,bisht:"#3f2a1d"},
+ {id:"research",name:"سارة",title:"محلل أبحاث السوق",en:"Market Research Analyst",f:1,shirt:"#e9d5ff",scarf:"#4c1d95",chair:"#7c3aed",
+  top:"#1f2937",pants:"#1f2937",headwear:"hijab",hijab:"#6d28d9"},
+ {id:"tender",name:"فهد",title:"أخصائي رصد المناقصات",en:"Tender & Bid Analyst",f:0,shirt:"#dbeafe",tie:"#b91c1c",hair:"#1a1a1a",chair:"#475569",
+  top:"#dbeafe",pants:"#334155",beard:1,badge:1},
+ {id:"leadgen",name:"نورة",title:"أخصائي توليد العملاء المحتملين",en:"Lead Generation Specialist",f:1,shirt:"#fde68a",scarf:"#0f172a",chair:"#d97706",
+  top:"#27272a",pants:"#27272a",headwear:"hijab",hijab:"#b45309"},
+ {id:"intel",name:"عبدالله",title:"باحث ذكاء المبيعات",en:"Sales Intelligence Researcher",f:0,shirt:"#ffffff",tie:"#0f766e",hair:"#3b2a1a",chair:"#0f766e",glasses:1,
+  top:"#f8fafc",pants:"#f8fafc",thobe:1,headwear:"shemagh",red:0},
+ {id:"qualify",name:"ريم",title:"أخصائي تأهيل العملاء",en:"Lead Qualification Specialist",f:1,shirt:"#bbf7d0",scarf:"#7f1d1d",chair:"#16a34a",glasses:1,
+  top:"#1e293b",pants:"#1e293b",headwear:"hijab",hijab:"#9f1239"},
+ {id:"outreach",name:"سلطان",title:"أخصائي التواصل التسويقي",en:"Outreach Specialist",f:0,shirt:"#e0f2fe",tie:"#9333ea",hair:"#111",chair:"#0284c7",
+  top:"#e0f2fe",pants:"#1e293b",beard:1},
+ {id:"whatsapp",name:"لمى",title:"أخصائي خدمة العملاء (واتساب)",en:"Customer Engagement Specialist",f:1,shirt:"#bbf7d0",scarf:"#065f46",chair:"#16a34a",
+  top:"#1f2937",pants:"#1f2937",headwear:"hijab",hijab:"#047857"},
+ {id:"crm",name:"هيا",title:"منسق إدارة علاقات العملاء",en:"CRM Coordinator",f:1,shirt:"#fecdd3",scarf:"#334155",chair:"#e11d48",
+  top:"#3f3f46",pants:"#3f3f46",headwear:"hijab",hijab:"#0e7490"},
+];
+const TYPES={individual:"فرد",developer:"تطوير عقاري",contractor:"مقاولات",government:"جهة حكومية",other:"أخرى"};
+const STAGES={new:"جديد",qualified:"مؤهَّل",drafted:"مسودة جاهزة",sent:"تم التواصل",replied:"رد العميل",lost:"غير مهتم"};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl=u=>/^https?:\/\//i.test(u||"")?u:"";
+let STATE=null,PW=null,USER=null,MARKS=null,replayTimer=null;
+
+/* ---------- رسم الموظف (SVG) ---------- */
+function person(m){
+  const skin=m.f?"#f1c7a5":"#e8b48f";
+  const head=m.f
+   ? `<path d="M78 40 q22 -30 44 0 v34 q-22 12 -44 0z" fill="${m.scarf}"/><ellipse cx="100" cy="52" rx="15" ry="17" fill="${skin}"/>
+      <path d="M85 44 q15 -16 30 0" fill="${m.scarf}"/><path d="M80 66 q20 26 40 0 v18 h-40z" fill="${m.scarf}"/>`
+   : `<ellipse cx="100" cy="52" rx="16" ry="18" fill="${skin}"/><path d="M84 48 q2 -24 18 -22 q16 0 14 22 q-4 -12 -16 -12 q-12 0 -16 12z" fill="${m.hair}"/>
+      <ellipse cx="84" cy="54" rx="3" ry="5" fill="${skin}"/><ellipse cx="116" cy="54" rx="3" ry="5" fill="${skin}"/>`;
+  const face=`<circle cx="94" cy="53" r="1.8" fill="#222"/><circle cx="106" cy="53" r="1.8" fill="#222"/><path d="M95 61 q5 4 10 0" stroke="#8a4b3a" stroke-width="1.6" fill="none" stroke-linecap="round"/>`
+   +(m.glasses?`<g stroke="#222" stroke-width="1.4" fill="none"><circle cx="94" cy="53" r="5"/><circle cx="106" cy="53" r="5"/><path d="M99 53 h2"/></g>`:"");
+  const body=m.suit
+   ? `<path d="M70 120 q0 -36 30 -38 q30 2 30 38z" fill="${m.suit}"/><path d="M92 83 l8 22 l8 -22z" fill="${m.shirt}"/><path d="M98 86 l2 18 l2 -18z" fill="${m.tie}"/>`
+   : `<path d="M70 120 q0 -36 30 -38 q30 2 30 38z" fill="${m.shirt}"/>`+(m.tie?`<path d="M97 84 l3 28 l3 -28z" fill="${m.tie}"/>`:"");
+  return `<svg viewBox="0 0 200 170" aria-label="${esc(m.name)}">
+   <ellipse cx="100" cy="162" rx="86" ry="7" fill="#0005"/>
+   <rect x="72" y="60" width="56" height="64" rx="12" fill="${m.chair}"/>
+   <rect x="96" y="124" width="8" height="22" fill="#475569"/><path d="M80 150 h40" stroke="#334155" stroke-width="5" stroke-linecap="round"/>
+   <g class="head">${body}${head}${face}</g>
+   <rect x="20" y="118" width="160" height="12" rx="3" fill="var(--desk)"/><rect x="20" y="128" width="160" height="5" fill="var(--desk-edge)"/>
+   <rect x="28" y="133" width="10" height="24" fill="var(--desk-edge)"/><rect x="162" y="133" width="10" height="24" fill="var(--desk-edge)"/>
+   <rect x="42" y="82" width="56" height="36" rx="4" fill="#334155"/><rect class="screen" x="45" y="85" width="50" height="28" rx="2" fill="#2d6cdf"/>
+   <rect x="49" y="89" width="22" height="3" fill="#fff9"/><rect x="49" y="95" width="34" height="3" fill="#fff6"/><rect x="49" y="101" width="16" height="8" fill="#fff5"/><rect x="68" y="103" width="6" height="6" fill="#ffd54f"/>
+   <rect x="66" y="113" width="8" height="6" fill="#334155"/>
+   <rect x="80" y="114" width="40" height="5" rx="2" fill="#cbd5e1"/>
+   <ellipse class="hand" cx="86" cy="114" rx="6" ry="4" fill="${skin}"/><ellipse class="hand r" cx="114" cy="114" rx="6" ry="4" fill="${skin}"/>
+   <rect x="140" y="104" width="12" height="14" rx="2" fill="#fff" stroke="#cbd5e1"/><path d="M152 108 q5 0 5 4 q0 4 -5 4" stroke="#cbd5e1" fill="none" stroke-width="2"/>
+   <circle cx="168" cy="106" r="8" fill="#16a34a"/><rect x="164" y="110" width="8" height="8" fill="#a16207"/>
+  </svg>`;
+}
+
+function buildOffice(){
+  $("#floor").innerHTML=TEAM.map(m=>`
+   <div class="desk idle${m.id==="bdm"?" manager":""}" id="d-${m.id}" title="${esc(m.en)}">
+     <div class="bubble"><span class="st"></span><span class="txt">…</span></div>
+     ${person(m)}
+     <div class="nameplate"><b>${esc(m.name)}</b><small>${esc(m.title)}</small><em class="done"></em></div>
+   </div>`).join("");
+  const cols=["#3b6fd8","#d0453b","#1f9d6a","#d48a12","#7c3aed","#0f766e"];
+  $("#shelf").innerHTML=[0,1,2].map(r=>`<div>${Array.from({length:7},(_,i)=>`<span style="height:${14+((i*7+r*3)%9)}px;background:${cols[(i+r)%cols.length]}"></span>`).join("")}</div>`).join("");
+  document.querySelectorAll(".desk").forEach(d=>d.onclick=()=>{showTab("log");});
+  tickClock();setInterval(tickClock,30000);
+}
+function tickClock(){const d=new Date(new Date().toLocaleString("en-US",{timeZone:"Asia/Riyadh"}));
+  $("#hh").style.transform=`translateX(-50%) rotate(${(d.getHours()%12)*30+d.getMinutes()/2}deg)`;
+  $("#mm").style.transform=`translateX(-50%) rotate(${d.getMinutes()*6}deg)`;}
+
+let O3=null;
+function setDesk(id,status,text){
+  if(O3)O3.setAgent(id,{status,text,done:(STATE?.agents?.[id]||{}).done});
+  const d=$("#d-"+id);if(!d)return;
+  d.className="desk "+status+(id==="bdm"?" manager":"");
+  d.querySelector(".txt").textContent=text;
+}
+
+/* ---------- الوقت ---------- */
+const fmt=t=>new Date(t).toLocaleString("ar-SA-u-nu-latn",{timeZone:"Asia/Riyadh",hour:"numeric",minute:"2-digit",day:"numeric",month:"short"});
+function ago(t){if(!t)return"—";const m=Math.round((Date.now()-new Date(t))/60000);
+  if(m<1)return"الآن";if(m<60)return`قبل ${m} دقيقة`;const h=Math.round(m/60);if(h<24)return`قبل ${h} ساعة`;return`قبل ${Math.round(h/24)} يوم`;}
+function until(t){if(!t)return"—";const m=Math.round((new Date(t)-Date.now())/60000);if(m<=0)return"خلال دقائق";if(m<60)return`بعد ${m} دقيقة`;return`بعد ${Math.floor(m/60)} س ${m%60} د`;}
+
+/* ---------- العرض ---------- */
+function render(){
+  const s=STATE,leads=s.leads||[];
+  const drafts=leads.filter(l=>l.draft);
+  const hot=leads.filter(l=>(l.score||0)>=60).length;
+  $("#sub").innerHTML=`<span class="live"></span>آخر دورة ${ago(s.last_run?.at||s.updated_at)} · الدورة القادمة ${until(s.next_run_at)} · الدورة رقم ${s.run_count||0}`;
+  $("#pills").innerHTML=(s.demo?`<span class="pill demo">بيانات تجريبية</span>`:"")+
+   `<span class="pill">العملاء <b>${leads.length}</b></span><span class="pill">فرص قوية <b>${hot}</b></span><span class="pill">مسودات <b>${drafts.filter(l=>!isSent(l.id)).length}</b></span>`;
+  $("#nLeads").textContent=leads.length;$("#nDrafts").textContent=drafts.filter(l=>!isSent(l.id)).length;
+  TEAM.forEach(m=>{const a=(s.agents||{})[m.id]||{};setDesk(m.id,a.status==="error"?"error":"idle",a.task||"في انتظار المهام");
+    $("#d-"+m.id+" .done").textContent=a.done?`أنجز ${a.done} مهمة`:"";});
+  renderLeads();renderDrafts();renderLog();renderReport();replay();loadWa();
+}
+
+/* إعادة تمثيل آخر دورة على المكاتب حتى ترى كيف يتسلّم كل موظف مهمته */
+function replay(){
+  clearInterval(replayTimer);
+  const acts=STATE.activity||[];let lastStart=0;
+  acts.forEach((a,i)=>{if(a.agent==="bdm"&&a.text.startsWith("يبدأ الدورة"))lastStart=i;});
+  const run=acts.slice(lastStart);if(!run.length)return;
+  let i=0,prev=null;
+  const settle=()=>{TEAM.forEach(m=>{const a=(STATE.agents||{})[m.id]||{};setDesk(m.id,a.status==="error"?"error":"idle",a.task||"");});if(WA)renderWa();};
+  replayTimer=setInterval(()=>{
+    if(i>=run.length){clearInterval(replayTimer);settle();setTimeout(replay,O3?60000:45000);return;}
+    const a=run[i++];
+    TEAM.forEach(m=>{if(m.id!==a.agent){const d=$("#d-"+m.id);if(d&&d.classList.contains("working"))setDesk(m.id,"idle",d.querySelector(".txt").textContent);}});
+    setDesk(a.agent,a.kind==="error"?"error":"working",a.text);
+    if(O3){
+      if(a.agent==="bdm"&&a.text.startsWith("يبدأ الدورة"))O3.announce("bdm");
+      else if(prev&&prev.agent!==a.agent&&prev.kind==="result")O3.handoff(prev.agent,a.agent);
+    }
+    prev=a;
+  },O3?4200:2600);
+}
+
+/* ---------- المكتب ثلاثي الأبعاد ---------- */
+async function init3D(){
+  const box=$("#office3d");box.hidden=false;
+  try{
+    const {createOffice3D}=await import("./office3d.js");
+    O3=await createOffice3D(box,TEAM,{onSelect:showInfo});
+    $("#office2d").hidden=true;
+    $("#o3Home").onclick=()=>{O3.home();$("#o3Info").hidden=true;};
+    $("#o3Tour").onclick=e=>{const on=!e.target.classList.contains("on");e.target.classList.toggle("on",on);O3.autoTour(on);};
+    if(STATE)render();
+    const f=location.hash.match(/focus=(\w+)/);if(f)setTimeout(()=>{O3.focus(f[1]);showInfo(f[1]);},300);
+  }catch(err){console.warn("3D غير متاح، سيتم عرض المكتب ثنائي الأبعاد",err);box.hidden=true;O3=null;}
+}
+function showInfo(id){
+  const m=TEAM.find(t=>t.id===id),a=(STATE?.agents||{})[id]||{};
+  const last=(STATE?.activity||[]).filter(x=>x.agent===id).slice(-3).reverse();
+  const box=$("#o3Info");box.hidden=false;
+  box.innerHTML=`<button class="x" aria-label="إغلاق">×</button><h3>${esc(m.name)}</h3><small>${esc(m.title)} · ${esc(m.en)}</small>
+   <p>${esc(a.task||"في انتظار المهام")}</p>${a.done?`<small>أنجز ${a.done} مهمة حتى الآن</small>`:""}
+   ${last.length?`<p style="font-size:12.5px;color:var(--muted)">${last.map(x=>`• ${esc(x.text)}`).join("<br>")}</p>`:""}`;
+  box.querySelector(".x").onclick=()=>{box.hidden=true;O3.home();};
+}
+
+function scoreColor(v){return v>=80?"var(--green)":v>=60?"var(--blue)":v>=40?"var(--amber)":"#9aa3b2";}
+function stageOf(l){return isSent(l.id)?"sent":l.stage;}
+let openRow=null;
+function renderLeads(){
+  const q=$("#q").value.trim(),t=$("#fType").value,min=+$("#fMin").value;
+  const rows=(STATE.leads||[]).filter(l=>(!t||l.type===t)&&(l.score??0)>=min&&(!q||[l.name,l.project,l.city].join(" ").includes(q)))
+    .sort((a,b)=>(b.score??-1)-(a.score??-1));
+  if(!rows.length){$("#leadRows").innerHTML=`<tr><td colspan="6" class="empty">لا يوجد عملاء بهذه الشروط بعد</td></tr>`;return;}
+  $("#leadRows").innerHTML=rows.map(l=>`
+   <tr class="row" data-id="${esc(l.id)}">
+    <td><span class="score" style="background:${scoreColor(l.score??0)}">${l.score??"—"}</span></td>
+    <td><b>${esc(l.name)}</b><div class="note" style="margin:2px 0 0">${esc(l.signal)}</div></td>
+    <td class="hide-sm"><span class="tag">${TYPES[l.type]||"—"}</span></td>
+    <td>${esc(l.project)}</td><td class="hide-sm">${esc(l.city)}</td>
+    <td class="hide-sm stage">${STAGES[stageOf(l)]||""}</td></tr>
+   ${openRow===l.id?detailRow(l):""}`).join("");
+  document.querySelectorAll("tr.row").forEach(r=>r.onclick=()=>{openRow=openRow===r.dataset.id?null:r.dataset.id;renderLeads();});
+}
+function detailRow(l){
+  const dms=(l.decision_makers||[]).map(d=>`<div>• <b>${esc(d.name)}</b> · ${esc(d.title)} ${safeUrl(d.linkedin)?`· <a href="${esc(d.linkedin)}" target="_blank" rel="noopener">لينكدإن</a>`:""} ${safeUrl(d.source)?`· <a href="${esc(d.source)}" target="_blank" rel="noopener">المصدر</a>`:""}</div>`).join("")
+    ||`<div class="note">${l.type==="individual"?"عميل فرد: التواصل من خلال رابط المنشور.":"لم يُبحث عنهم بعد أو لم يظهر اسم مؤكد."}</div>`;
+  const c=l.contact||{};
+  return `<tr class="detail"><td colspan="6"><div class="grid2">
+    <div><h4>أصحاب القرار</h4>${dms}
+      ${c.email||c.phone?`<h4 style="margin-top:12px">تواصل رسمي</h4><div>${esc(c.email)} ${esc(c.phone)}</div>`:""}</div>
+    <div><h4>لماذا هذه الدرجة؟</h4><div>${esc(l.score_reason||"—")} ${l.interest?`<span class="tag">اهتمام ${esc(l.interest)}</span>`:""}</div>
+      <h4 style="margin-top:12px">الخدمات المناسبة</h4><div>${(l.services||[]).map(s=>`<span class="tag">${esc(s)}</span>`).join("")}</div>
+      <h4 style="margin-top:12px">المصادر</h4>
+      <div>${safeUrl(l.source_url)?`<a href="${esc(l.source_url)}" target="_blank" rel="noopener">${esc(l.source_title||"المصدر")}</a>`:"—"}
+      ${safeUrl(l.website)?` · <a href="${esc(l.website)}" target="_blank" rel="noopener">الموقع الرسمي</a>`:""}
+      ${(l.intel_sources||[]).map(s=>safeUrl(s.url)?` · <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title||"مصدر")}</a>`:"").join("")}</div>
+      <div class="note">أُضيف ${ago(l.created_at)}</div></div></div></td></tr>`;
+}
+
+const sentKey="sent-drafts";
+const sentSet=()=>new Set(JSON.parse(localStorage.getItem(sentKey)||"[]"));
+const isSent=id=>MARKS?!!MARKS[id]:sentSet().has(id);
+async function toggleSent(id){
+  if(MARKS){try{MARKS=(await waApi("/api/marks",{lead_id:id,sent:!MARKS[id]})).marks;}catch(e){alertBox("تعذر حفظ العلامة: "+e.message);}}
+  else{const s=sentSet();s.has(id)?s.delete(id):s.add(id);localStorage.setItem(sentKey,JSON.stringify([...s]));}
+  render();showTab("drafts");}
+function alertBox(t){console.warn(t);}
+async function loadMarks(){if(!STATE?.whatsapp_url)return;try{const m=await waApi("/api/marks");const changed=JSON.stringify(m)!==JSON.stringify(MARKS);MARKS=m;if(changed){renderDrafts();renderLeads();}}catch{}}
+function renderDrafts(){
+  const list=(STATE.leads||[]).filter(l=>l.draft).sort((a,b)=>isSent(a.id)-isSent(b.id)||(b.score||0)-(a.score||0));
+  if(!list.length){$("#draftList").innerHTML=`<div class="card empty">لا توجد مسودات بعد</div>`;return;}
+  $("#draftList").innerHTML=list.map(l=>{const d=l.draft,c=l.contact||{},sent=isSent(l.id);
+    const li=(l.decision_makers||[]).find(x=>safeUrl(x.linkedin));
+    const mail=`mailto:${encodeURIComponent(c.email||"")}?subject=${encodeURIComponent(d.email_subject||"")}&body=${encodeURIComponent(d.email_body||"")}`;
+    const phone=(c.phone||"").replace(/\D/g,"");
+    return `<div class="draft${sent?" sent":""}">
+     <h3>${esc(l.name)} ${d.to_name?`← ${esc(d.to_name)}`:""}</h3>
+     <div class="meta"><span class="score" style="background:${scoreColor(l.score)}">${l.score}</span> ${esc(l.project)} ${sent?` · ✅ تم الإرسال${MARKS?.[l.id]?` بواسطة ${esc(MARKS[l.id].by)} ${ago(MARKS[l.id].at)}`:""}`:""}</div>
+     ${d.email_body?`<div class="ch">✉️ بريد · ${esc(d.email_subject)}</div><pre>${esc(d.email_body)}</pre>`:""}
+     ${d.linkedin_note?`<div class="ch">💼 رسالة لينكدإن</div><pre>${esc(d.linkedin_note)}</pre>`:""}
+     ${d.whatsapp?`<div class="ch">💬 واتساب</div><pre>${esc(d.whatsapp)}</pre>`:""}
+     <div class="btns">
+      ${d.email_body?`<a class="btn" href="${mail}">فتح في البريد</a><button class="btn" data-copy="${esc(d.email_body)}">نسخ البريد</button>`:""}
+      ${d.linkedin_note?`<button class="btn" data-copy="${esc(d.linkedin_note)}">نسخ رسالة لينكدإن</button>`:""}
+      ${li?`<a class="btn" href="${esc(li.linkedin)}" target="_blank" rel="noopener">فتح لينكدإن</a>`:""}
+      ${d.whatsapp?`<a class="btn" href="https://wa.me/${phone}?text=${encodeURIComponent(d.whatsapp)}" target="_blank" rel="noopener">واتساب</a>`:""}
+      <button class="btn ${sent?"":"primary"}" data-sent="${esc(l.id)}">${sent?"إلغاء «تم الإرسال»":"تم الإرسال ✓"}</button>
+     </div>
+</div>`;}).join("");
+  document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.copy);b.textContent="تم النسخ ✓";});
+  document.querySelectorAll("[data-sent]").forEach(b=>b.onclick=()=>toggleSent(b.dataset.sent));
+}
+function renderLog(){
+  const by=Object.fromEntries(TEAM.map(m=>[m.id,m.name]));
+  const acts=(STATE.activity||[]).slice().reverse().slice(0,200);
+  $("#logList").innerHTML=acts.length?acts.map(a=>`<div><time>${fmt(a.t)}</time><span class="who">${esc(by[a.agent]||a.agent)}</span><span class="${esc(a.kind)}">${esc(a.text)}</span></div>`).join(""):`<div class="empty">لا توجد عمليات بعد</div>`;
+}
+function renderReport(){
+  const r=(STATE.reports||[]).slice(-1)[0];
+  $("#reportBox").innerHTML=r?`<h3 style="margin-top:0">تقرير خالد · ${esc(r.date)}</h3><pre>${esc(r.text)}</pre>`:`<div class="empty">يصدر التقرير يوميًا الساعة 8 صباحًا بتوقيت الرياض</div>`;
+}
+function showTab(p){document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.dataset.p===p));
+  document.querySelectorAll(".panel").forEach(x=>x.classList.toggle("on",x.id==="p-"+p));}
+
+
+/* ---------- واتساب ---------- */
+const WA_STATUS={active:"محادثة جارية",qualified:"عميل مؤهل",handover:"يطلب مهندسًا",not_interested:"غير مهتم",opted_out:"أوقف الرسائل",done:"تمت المتابعة"};
+const WA_FIELDS={name:"الاسم",client_type:"النوع",company:"الشركة",project_type:"المشروع",city:"المدينة",area:"المساحة",service:"الخدمة",stage:"المرحلة",timeline:"الموعد",budget:"الميزانية",call_time:"وقت الاتصال",interest:"الاهتمام",notes:"ملاحظات"};
+let WA=null;
+async function waApi(path,body){
+  const r=await fetch(STATE.whatsapp_url+path,{method:body?"POST":"GET",headers:{"x-dashboard-user":encodeURIComponent(USER),"x-dashboard-password":PW,"content-type":"application/json"},body:body?JSON.stringify(body):undefined});
+  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||r.status);return r.json();
+}
+async function loadWa(){
+  if(!STATE?.whatsapp_url){$("#waList").innerHTML=`<div class="card empty">موظفة الواتساب غير مفعّلة بعد. خطوات التفعيل في دليل الإعداد (قسم واتساب).</div>`;return;}
+  try{WA=(await waApi("/api/conversations")).conversations;}catch(e){$("#waList").innerHTML=`<div class="card empty">تعذر الاتصال بموظفة الواتساب (${esc(e.message)})</div>`;return;}
+  renderWa();
+}
+function renderWa(){
+  const list=WA||[];
+  $("#nWa").textContent=list.filter(c=>["qualified","handover"].includes(c.status)).length;
+  $("#waList").innerHTML=list.length?list.map(c=>{const s=c.summary||{};
+    return `<div class="wa"><h3>${esc(s.name||c.name||c.wa_id)} <span class="chip ${esc(c.status)}">${WA_STATUS[c.status]||esc(c.status)}</span>
+      <span class="chip">${c.source==="outbound"?"بدأناها نحن":"العميل بدأ"}</span><small class="note" style="margin:0">${ago(c.updated_at)}</small></h3>
+     <dl>${Object.entries(WA_FIELDS).filter(([k])=>s[k]).map(([k,l])=>`<div><dt>${l}</dt><dd>${esc(s[k])}</dd></div>`).join("")}</dl>
+     <details><summary class="note" style="cursor:pointer">المحادثة (${c.messages.length})</summary><div class="chat">${c.messages.map(m=>`<div class="${m.role==="model"?"model":"user"}">${esc(m.text)}</div>`).join("")}</div></details>
+     <div class="btns"><a class="btn" href="https://wa.me/${esc(c.wa_id)}" target="_blank" rel="noopener">فتح المحادثة في واتساب</a>
+      ${c.status!=="done"?`<button class="btn" data-wadone="${esc(c.wa_id)}">تمت المتابعة ✓</button>`:""}</div></div>`;}).join(""):`<div class="card empty">لا توجد محادثات بعد</div>`;
+  document.querySelectorAll("[data-wadone]").forEach(b=>b.onclick=async()=>{await waApi("/api/status",{wa_id:b.dataset.wadone,status:"done"}).catch(()=>{});loadWa();});
+  // حالة لمى في المكتب
+  const live=list.find(c=>c.status==="active"&&Date.now()-new Date(c.updated_at)<15*60000);
+  const q=list.filter(c=>c.status==="qualified").length;
+  setDesk("whatsapp",live?"working":"idle",live?`تحادث ${(live.summary||{}).name||live.name||"عميلًا"} الآن`:`${list.length} محادثة · ${q} عميل مؤهل`);
+}
+/* ---------- فك التشفير ---------- */
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function pbkdf(pw,salt,iter){
+  const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:iter,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+}
+async function userId(name){const h=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(name.trim().toLowerCase()));return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,"0")).join("").slice(0,24);}
+async function decrypt(blob,user,pw){
+  let key;
+  if((blob.v||1)===1){key=await pbkdf(pw,b64(blob.salt),blob.iter);}
+  else{
+    const uid=await userId(user);
+    const entry=blob.keys.find(x=>x.u===uid);if(!entry)throw new Error("bad");
+    const kek=await pbkdf(pw,b64(entry.salt),blob.iter);
+    const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(entry.iv)},kek,b64(entry.wk));
+    key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"]);
+  }
+  const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(blob.iv)},key,b64(blob.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+async function load(){
+  const r=await fetch("data.enc.json?t="+Date.now(),{cache:"no-store"});
+  if(!r.ok)throw new Error("nodata");
+  const s=await decrypt(await r.json(),USER,PW);
+  const changed=!STATE||s.updated_at!==STATE.updated_at;STATE=s;
+  if(changed)render();else{$("#sub").innerHTML=`<span class="live"></span>آخر دورة ${ago(s.last_run?.at||s.updated_at)} · الدورة القادمة ${until(s.next_run_at)} · الدورة رقم ${s.run_count||0}`;}
+}
+async function unlock(user,pw,remember){
+  USER=user.trim();PW=pw.trim();
+  $("#lockErr").textContent="جارٍ التحقق…";
+  try{await load();}catch(e){PW=null;localStorage.removeItem("login");
+    $("#lockErr").textContent=e.message==="nodata"?"لا توجد بيانات بعد. انتظر أول دورة تشغيل.":"اسم المستخدم أو كلمة المرور غير صحيحة";$("#lock").hidden=false;return;}
+  $("#lockErr").textContent="";
+  if(remember)localStorage.setItem("login",JSON.stringify({u:USER,p:PW}));
+  $("#whoami").textContent=USER;
+  $("#lock").hidden=true;$("#app").hidden=false;
+  loadMarks();setInterval(loadMarks,60*1000);
+  if(!O3)init3D();
+  const tb=location.hash.match(/tab=(\w+)/);if(tb)showTab(tb[1]);
+  setInterval(()=>load().catch(()=>{}),5*60*1000);
+  setInterval(()=>{if(STATE?.whatsapp_url)loadWa();},60*1000);
+}
+Object.entries(TYPES).forEach(([k,v])=>$("#fType").insertAdjacentHTML("beforeend",`<option value="${k}">${v}</option>`));
+["#q","#fType","#fMin"].forEach(s=>$(s).addEventListener("input",renderLeads));
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>showTab(t.dataset.p));
+buildOffice();
+$("#lockForm").onsubmit=e=>{e.preventDefault();unlock($("#user").value,$("#pw").value,$("#remember").checked);};
+$("#logout").onclick=()=>{localStorage.removeItem("login");localStorage.removeItem("pw");location.reload();};
+try{const saved=JSON.parse(localStorage.getItem("login")||"null");if(saved)unlock(saved.u,saved.p,true);}catch{}
+</script>
+</body>
+</html>

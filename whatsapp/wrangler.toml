@@ -1,0 +1,12 @@
+name = "whatsapp-agent"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# أنشئ KV namespace ثم ضع رقمه هنا (أو اربطه من لوحة Cloudflare باسم CONV)
+[[kv_namespaces]]
+binding = "CONV"
+id = "ضع_رقم_KV_هنا"
+
+[vars]
+COMPANY_NAME = "مكتب الاستشارات الهندسية"
+ALLOWED_ORIGIN = ""   # مثال: https://username.github.io
