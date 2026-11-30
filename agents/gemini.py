@@ -35,7 +35,7 @@ def candidates(key):
     return _CANDIDATES
 
 
-def ask(prompt, *, search=False, as_json=True, retries=6):
+def ask(prompt, *, search=False, as_json=True, retries=10):
     """يرسل طلبًا إلى Gemini. search=True يفعّل بحث Google (للمعلومات الحديثة).
     إذا نفدت حصة موديل (429) أو لم يعد متاحًا (404) ينتقل تلقائيًا لموديل آخر مجاني."""
     global _last_call, CALLS, MODEL
@@ -51,7 +51,7 @@ def ask(prompt, *, search=False, as_json=True, retries=6):
             body["generationConfig"]["responseMimeType"] = "application/json"
         return body
 
-    use_search, tried, last = search, set(), ""
+    use_search, tried, last, busy = search, set(), "", {}
     for attempt in range(retries):
         wait = 7 - (time.time() - _last_call)  # احترام حد الطلبات في الدقيقة
         if wait > 0:
@@ -81,7 +81,17 @@ def ask(prompt, *, search=False, as_json=True, retries=6):
             MODEL = nxt
             continue
         if r.status_code in (500, 503):
-            time.sleep(15 * (attempt + 1))
+            # الموديل مزدحم: ننتظر قليلًا مرة واحدة، ثم ننتقل لموديل آخر بدل الانتظار الطويل
+            busy[MODEL] = busy.get(MODEL, 0) + 1
+            if busy[MODEL] < 2:
+                time.sleep(12)
+                continue
+            tried.add(MODEL)
+            nxt = next((n for n in candidates(key) if n not in tried), None)
+            if not nxt:
+                break
+            print(f"الموديل {MODEL} مزدحم، التحويل إلى {nxt}")
+            MODEL = nxt
             continue
         raise GeminiError(last)
     else:

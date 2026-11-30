@@ -219,7 +219,7 @@ async function think(env, c, isAudio) {
   const call = m => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body });
   let model = env.GEMINI_MODEL || (await env.CONV.get("gemini:model")) || "gemini-2.5-flash";
   let r = await call(model);
-  for (let i = 0; i < 3 && (r.status === 404 || r.status === 429); i++) {
+  for (let i = 0; i < 3 && [404, 429, 500, 503].includes(r.status); i++) {
     // الموديل غير متاح أو نفدت حصته المجانية: ننتقل لموديل آخر
     model = await pickModel(env, model); await env.CONV.put("gemini:model", model); r = await call(model);
   }
