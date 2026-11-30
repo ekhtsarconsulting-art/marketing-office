@@ -353,6 +353,45 @@ def outreach_specialist(o):
     o.rest("outreach", f"{n} مسودة بانتظار موافقتك", n)
 
 
+def telegram(o, text):
+    """يرسل لك رسالة على تيليجرام (مجاني). يلتقط محادثتك تلقائيًا بعد أن ترسل /start للبوت."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        return False
+    api = f"https://api.telegram.org/bot{token}"
+    try:
+        chat = os.environ.get("TELEGRAM_CHAT_ID") or o.s.get("telegram_chat")
+        if not chat:
+            ups = requests.get(f"{api}/getUpdates", timeout=20).json().get("result", [])
+            ids = [u["message"]["chat"]["id"] for u in ups if u.get("message")]
+            if not ids:
+                o.log("bdm", "تيليجرام: أرسل /start للبوت حتى أستطيع مراسلتك", "error")
+                return False
+            chat = o.s["telegram_chat"] = ids[-1]
+        for i in range(0, len(text), 3900):
+            requests.post(f"{api}/sendMessage", json={"chat_id": chat, "text": text[i:i + 3900], "disable_web_page_preview": True}, timeout=20).raise_for_status()
+        return True
+    except Exception as e:  # noqa: BLE001
+        o.log("bdm", f"تعذر الإرسال على تيليجرام: {str(e)[:80]}", "error")
+        return False
+
+
+def notify_new_leads(o):
+    """تنبيه بالفرص القوية الجديدة التي لم يُنبَّه عنها من قبل."""
+    fresh = [l for l in o.s["leads"] if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and not l.get("notified")]
+    if not fresh or not os.environ.get("TELEGRAM_BOT_TOKEN"):
+        return
+    lines = []
+    for l in sorted(fresh, key=lambda x: -(x.get("score") or 0))[:10]:
+        dm = (l.get("decision_makers") or [{}])[0]
+        lines.append(f"⭐ {l['score']} · {l['name']} ({TYPES.get(l['type'], '')})\n{l['project']} — {l['city']}\n"
+                     f"{('👤 ' + dm.get('name', '') + ' · ' + dm.get('title', '')) if dm.get('name') else ''}\n{l.get('source_url', '')}")
+    if telegram(o, f"🏢 فرص جديدة قوية ({len(fresh)})\n\n" + "\n\n".join(lines)):
+        for l in fresh:
+            l["notified"] = True
+        o.log("bdm", f"أرسل لك {len(fresh)} فرصة جديدة على تيليجرام", "result")
+
+
 def worker_auth():
     name, pw = next(iter(store.users_from_env().items()), ("", ""))
     return {"x-dashboard-user": urllib.parse.quote(name), "x-dashboard-password": pw}
@@ -397,6 +436,8 @@ def bd_manager(o, phase):
             o.s["reports"].append({"date": today, "text": text.strip()})
             o.log("bdm", "كتب التقرير اليومي", "result")
             send_report_whatsapp(o, today, text.strip())
+            if telegram(o, f"📊 التقرير اليومي {today}\n\n{text.strip()}"):
+                o.log("bdm", "أرسل التقرير اليومي على تيليجرام", "result")
         except Exception as e:  # noqa: BLE001
             o.log("bdm", f"تعذر كتابة التقرير: {e}", "error")
     o.log("bdm", f"انتهت الدورة: {len(hot)} فرصة قوية، {len(drafts)} مسودة بانتظارك", "result")
@@ -421,6 +462,7 @@ def run():
         sales_intel_researcher(o)
         outreach_specialist(o)
         bd_manager(o, "end")
+        notify_new_leads(o)
     finally:
         state["last_run"] = {"at": iso(), "gemini_calls": gemini.CALLS}
         state["whatsapp_url"] = os.environ.get("WHATSAPP_WORKER_URL", "").rstrip("/")
