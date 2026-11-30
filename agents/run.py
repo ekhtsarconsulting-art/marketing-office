@@ -347,8 +347,10 @@ def outreach_specialist(o):
     """سلطان: يكتب مسودات التواصل (لا يرسل شيئًا)."""
     todo = [
         l for l in o.s["leads"]
-        if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and not l.get("draft") and (l.get("intel_done") or l["type"] == "individual")
-    ][:6]
+        if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and not l.get("draft")
+    ]
+    # الأولوية لمن عُرف أصحاب القرار فيهم، ولا ننتظر البحث إذا انتهت حصته (تُكتب المسودة بصيغة عامة للجهة)
+    todo = sorted(todo, key=lambda l: (not l.get("intel_done"), -(l.get("score") or 0)))[:6]
     if not todo:
         o.rest("outreach", "لا توجد مسودات جديدة مطلوبة")
         return
