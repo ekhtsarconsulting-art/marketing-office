@@ -5,6 +5,7 @@
     DASHBOARD_USERS="majed:كلمة_سر" python agents/run.py --demo   # بيانات تجريبية بدون Gemini
 """
 import hashlib
+import time
 import json
 import os
 import sys
@@ -80,7 +81,11 @@ def google_news(query, days=3, limit=8):
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": f"{query} when:{days}d", "hl": "ar", "gl": "SA", "ceid": "SA:ar"}
     )
-    r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+    for attempt in range(3):
+        time.sleep(2 + attempt * 8)  # تهدئة حتى لا يرفض Google News الطلبات المتتالية
+        r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0 (compatible; MarketingOffice/1.0)"})
+        if r.status_code != 429:
+            break
     r.raise_for_status()
     items = []
     for it in list(ET.fromstring(r.content).iter("item"))[:limit]:

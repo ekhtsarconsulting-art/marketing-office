@@ -219,7 +219,10 @@ async function think(env, c, isAudio) {
   const call = m => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body });
   let model = env.GEMINI_MODEL || (await env.CONV.get("gemini:model")) || "gemini-2.5-flash";
   let r = await call(model);
-  if (r.status === 404) { model = await pickModel(env); await env.CONV.put("gemini:model", model); r = await call(model); }
+  for (let i = 0; i < 3 && (r.status === 404 || r.status === 429); i++) {
+    // الموديل غير متاح أو نفدت حصته المجانية: ننتقل لموديل آخر
+    model = await pickModel(env, model); await env.CONV.put("gemini:model", model); r = await call(model);
+  }
   if (!r.ok) throw new Error(`gemini ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const d = await r.json();
   const text = d.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "{}";
@@ -229,11 +232,11 @@ async function think(env, c, isAudio) {
   return out;
 }
 
-async function pickModel(env) {
+async function pickModel(env, exclude = "") {
   // الموديل الافتراضي لم يعد متاحًا: نختار أحدث موديل flash تلقائيًا
   const d = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200`, { headers: { "x-goog-api-key": env.GEMINI_API_KEY } })).json();
   const names = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.split("/")[1])
-    .filter(n => n.includes("gemini") && !/image|tts|embedding/.test(n));
+    .filter(n => n.includes("gemini") && n !== exclude && !/image|tts|embedding|audio|live/.test(n));
   const rank = n => [n.includes("flash"), !n.includes("lite"), !/preview|exp/.test(n), n];
   names.sort((a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1; return 0; });
   if (!names.length) throw new Error("no gemini model");
