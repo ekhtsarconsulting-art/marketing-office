@@ -90,15 +90,76 @@ def ask_github(prompt, as_json=True):
     raise GeminiError(f"GitHub Models: {last}")
 
 
+OR_API = "https://openrouter.ai/api/v1/chat/completions"
+OR_MODEL = os.environ.get("KIMI_MODEL", "moonshotai/kimi-k2:free")
+_or_disabled = False
+
+
+def _or_pick(key):
+    r = requests.get("https://openrouter.ai/api/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=30)
+    r.raise_for_status()
+    ids = [m.get("id", "") for m in r.json().get("data", [])]
+    free = [i for i in ids if i.endswith(":free")]
+    kimi = [i for i in free if "kimi" in i.lower() or "moonshot" in i.lower()]
+    return (kimi or free)[0]
+
+
+def ask_kimi(prompt, as_json=True):
+    """Kimi (Moonshot) المجاني عبر OpenRouter. يحتاج OPENROUTER_API_KEY."""
+    global OR_MODEL, _or_disabled, CALLS
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key or _or_disabled:
+        raise GeminiError("Kimi غير مفعّل")
+    sys_msg = "أجب بصيغة JSON صحيحة فقط بدون أي نص إضافي." if as_json else "أجب بنص عادي بدون Markdown."
+    last = ""
+    for attempt in range(3):
+        try:
+            r = requests.post(OR_API, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                                               "X-Title": "marketing-office"},
+                              json={"model": OR_MODEL, "temperature": 0.4,
+                                    "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": prompt}]}, timeout=150)
+        except requests.RequestException as e:
+            last = str(e); time.sleep(10); continue
+        CALLS += 1
+        last = f"{OR_MODEL} → {r.status_code}: {r.text[:200]}"
+        if r.status_code == 200:
+            try:
+                return r.json()["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, ValueError):
+                time.sleep(5); continue
+        print("Kimi:", last)
+        if r.status_code in (400, 404) and attempt == 0:
+            try:
+                OR_MODEL = _or_pick(key); continue
+            except Exception:  # noqa: BLE001
+                pass
+        if r.status_code in (401, 402, 403):
+            _or_disabled = True
+            break
+        if r.status_code == 429:
+            if attempt == 2 or "per-day" in r.text or "free-models-per-day" in r.text:
+                _or_disabled = "per-day" in r.text
+                break
+            time.sleep(20); continue
+        time.sleep(8)
+    raise GeminiError(f"Kimi: {last}")
+
+
 def ask(prompt, *, search=False, as_json=True, retries=10):
-    """المهام بدون بحث: GitHub Models أولًا ثم Gemini. المهام التي تحتاج بحثًا: Gemini فقط."""
+    """المهام بدون بحث: GitHub Models ثم Kimi ثم Gemini. المهام التي تحتاج بحثًا: Gemini فقط."""
     if not search:
         try:
             text = ask_github(prompt, as_json)
             global LAST_ENGINE
             LAST_ENGINE = "GitHub"
             return (parse_json(text) if as_json else text), []
-        except GeminiError as e:
+        except (GeminiError, ValueError) as e:
+            print("التحويل إلى Kimi:", e)
+        try:
+            text = ask_kimi(prompt, as_json)
+            LAST_ENGINE = "Kimi"
+            return (parse_json(text) if as_json else text), []
+        except (GeminiError, ValueError) as e:
             print("التحويل إلى Gemini:", e)
     LAST_ENGINE = "Gemini"
     return ask_gemini(prompt, search=search, as_json=as_json, retries=retries)
