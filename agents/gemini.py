@@ -57,7 +57,10 @@ def ask(prompt, *, search=False, as_json=True, retries=10):
         if wait > 0:
             time.sleep(wait)
         _last_call = time.time()
-        r = requests.post(API.format(model=MODEL), headers={"x-goog-api-key": key}, json=build(use_search), timeout=120)
+        try:
+            r = requests.post(API.format(model=MODEL), headers={"x-goog-api-key": key}, json=build(use_search), timeout=150)
+        except requests.RequestException as e:  # انقطاع أو تأخر طويل: نعامله كازدحام
+            r = type("R", (), {"status_code": 503, "text": f"timeout: {e}"})()
         CALLS += 1
         last = f"{MODEL} → {r.status_code}: {r.text[:400]}"
         if r.status_code == 200:

@@ -156,20 +156,22 @@ def lead_gen_specialist(o, news):
     new_leads = []
     if news:
         o.work("leadgen", f"تستخرج العملاء المحتملين من {len(news)} خبرًا")
-        listing = "\n".join(f"{i}. {n['title']} ({n['source']})" for i, n in enumerate(news))
-        try:
-            rows, _ = gemini.ask(EXTRACT_PROMPT.format(services="، ".join(config.COMPANY["services"]), news=listing))
+        for start in range(0, len(news), 15):  # دفعات صغيرة: أسرع وأقل عرضة للانقطاع
+            batch = news[start:start + 15]
+            listing = "\n".join(f"{i}. {n['title']} ({n['source']})" for i, n in enumerate(batch))
+            try:
+                rows, _ = gemini.ask(EXTRACT_PROMPT.format(services="، ".join(config.COMPANY["services"]), news=listing))
+            except Exception as e:  # noqa: BLE001
+                o.fail("leadgen", e)
+                break  # الأخبار غير المعالجة تبقى للدورة القادمة
             for r in rows if isinstance(rows, list) else []:
                 idx = r.get("news_index")
-                src = news[idx] if isinstance(idx, int) and 0 <= idx < len(news) else {}
+                src = batch[idx] if isinstance(idx, int) and 0 <= idx < len(batch) else {}
                 if src.get("tender"):
                     r["type"] = "government" if r.get("type") in (None, "", "other") else r["type"]
                 new_leads.append({**r, "source_url": src.get("url", ""), "source_title": src.get("title", "")})
-        except Exception as e:  # noqa: BLE001
-            o.fail("leadgen", e)
-            return new_leads
-        for n in news:
-            o.mark(n["url"])
+            for n in batch:
+                o.mark(n["url"])
 
     # بحث مباشر متناوب
     q = config.LEADGEN_SEARCHES[o.s["run_count"] % len(config.LEADGEN_SEARCHES)]
