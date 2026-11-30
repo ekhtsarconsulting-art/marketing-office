@@ -151,27 +151,37 @@ EXTRACT_PROMPT = """أنت أخصائي توليد عملاء لمكتب است�
 أعد [] إذا لا يوجد شيء مناسب."""
 
 
+def extract_from_news(o, news):
+    """تحليل عناوين الأخبار على دفعات. يعيد قائمة الجهات المناسبة."""
+    found = []
+    for start in range(0, len(news), 15):  # دفعات صغيرة: أسرع وأقل عرضة للانقطاع
+        batch = news[start:start + 15]
+        listing = "\n".join(f"{i}. {n['title']} ({n['source']})" for i, n in enumerate(batch))
+        try:
+            rows, _ = gemini.ask(EXTRACT_PROMPT.format(services="، ".join(config.COMPANY["services"]), news=listing))
+        except Exception as e:  # noqa: BLE001
+            o.fail("leadgen", e)
+            break  # الأخبار غير المعالجة تبقى للدورة القادمة
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            idx = r.get("news_index")
+            src = batch[idx] if isinstance(idx, int) and 0 <= idx < len(batch) else {}
+            if src.get("tender"):
+                r["type"] = "government" if r.get("type") in (None, "", "other") else r["type"]
+            found.append({**r, "source_url": src.get("url", ""), "source_title": src.get("title", "")})
+        for n in batch:
+            o.mark(n["url"])
+    return found
+
+
 def lead_gen_specialist(o, news):
     """نورة: تحول الأخبار إلى عملاء محتملين + تبحث مباشرة عن عملاء."""
     new_leads = []
     if news:
         o.work("leadgen", f"تستخرج العملاء المحتملين من {len(news)} خبرًا")
-        for start in range(0, len(news), 15):  # دفعات صغيرة: أسرع وأقل عرضة للانقطاع
-            batch = news[start:start + 15]
-            listing = "\n".join(f"{i}. {n['title']} ({n['source']})" for i, n in enumerate(batch))
-            try:
-                rows, _ = gemini.ask(EXTRACT_PROMPT.format(services="، ".join(config.COMPANY["services"]), news=listing))
-            except Exception as e:  # noqa: BLE001
-                o.fail("leadgen", e)
-                break  # الأخبار غير المعالجة تبقى للدورة القادمة
-            for r in rows if isinstance(rows, list) else []:
-                idx = r.get("news_index")
-                src = batch[idx] if isinstance(idx, int) and 0 <= idx < len(batch) else {}
-                if src.get("tender"):
-                    r["type"] = "government" if r.get("type") in (None, "", "other") else r["type"]
-                new_leads.append({**r, "source_url": src.get("url", ""), "source_title": src.get("title", "")})
-            for n in batch:
-                o.mark(n["url"])
+        new_leads += extract_from_news(o, news)
+        o.log("leadgen", f"حللت {len(news)} خبرًا ({gemini.LAST_ENGINE or '—'}) ووجدت فيها {len(new_leads)} جهة مناسبة")
 
     # بحث مباشر متناوب
     q = config.LEADGEN_SEARCHES[o.s["run_count"] % len(config.LEADGEN_SEARCHES)]
@@ -189,7 +199,18 @@ def lead_gen_specialist(o, news):
             r["source_title"] = "بحث مباشر"
             new_leads.append(r)
     except Exception as e:  # noqa: BLE001
-        o.log("leadgen", f"تعذر البحث المباشر: {e}", "error")
+        o.log("leadgen", f"تعذر البحث المباشر (حصة البحث اليومية): {str(e)[:120]}", "error")
+        fb = config.LEADGEN_NEWS_FALLBACK[o.s["run_count"] % len(config.LEADGEN_NEWS_FALLBACK)]
+        o.work("leadgen", f"تبحث بدلًا من ذلك في الأخبار عن: {fb}")
+        try:
+            extra = [n for n in google_news(fb, days=30) if not o.seen(n["url"])][:30]
+        except Exception as e2:  # noqa: BLE001
+            extra = []
+            o.log("leadgen", f"تعذر البحث البديل: {str(e2)[:80]}", "error")
+        if extra:
+            got = extract_from_news(o, extra)
+            o.log("leadgen", f"البحث البديل: حللت {len(extra)} خبرًا ووجدت {len(got)} جهة مناسبة")
+            new_leads += got
     o.log("leadgen", f"حددت {len(new_leads)} عميلًا محتملًا", "result")
     o.rest("leadgen", f"آخر دورة: {len(new_leads)} عميلًا محتملًا", len(new_leads))
     return new_leads

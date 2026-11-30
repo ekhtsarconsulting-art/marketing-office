@@ -41,6 +41,7 @@ def candidates(key):
 GH_API = "https://models.github.ai/inference/chat/completions"
 GH_MODEL = os.environ.get("GITHUB_MODEL", "openai/gpt-4.1-mini")
 _gh_disabled = False
+LAST_ENGINE = ""
 
 
 def _gh_pick(token):
@@ -94,9 +95,12 @@ def ask(prompt, *, search=False, as_json=True, retries=10):
     if not search:
         try:
             text = ask_github(prompt, as_json)
+            global LAST_ENGINE
+            LAST_ENGINE = "GitHub"
             return (parse_json(text) if as_json else text), []
         except GeminiError as e:
             print("التحويل إلى Gemini:", e)
+    LAST_ENGINE = "Gemini"
     return ask_gemini(prompt, search=search, as_json=as_json, retries=retries)
 
 
