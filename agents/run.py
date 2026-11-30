@@ -100,11 +100,19 @@ def google_news(query, days=3, limit=8):
 
 # ======================= الموظفون =======================
 
+def rotate(items, run_no, k):
+    """يأخذ k عنصرًا متناوبًا في كل دورة حتى تُغطى كل الكلمات خلال عدة دورات."""
+    if len(items) <= k:
+        return list(items)
+    start = (run_no * k) % len(items)
+    return [items[(start + i) % len(items)] for i in range(k)]
+
+
 def research_analyst(o):
     """سارة: تقرأ الأخبار العقارية والإنشائية."""
     o.work("research", "تقرأ أخبار المشاريع العقارية والإنشائية الجديدة")
     news = []
-    for q in config.NEWS_QUERIES:
+    for q in rotate(config.NEWS_QUERIES, o.s["run_count"], getattr(config, "NEWS_PER_RUN", 10)):
         try:
             for n in google_news(q):
                 if not o.seen(n["url"]):
@@ -112,7 +120,7 @@ def research_analyst(o):
         except Exception as e:  # noqa: BLE001
             o.log("research", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "error")
     uniq = {n["url"]: n for n in news}
-    news = list(uniq.values())[:40]
+    news = list(uniq.values())[:45]
     o.log("research", f"وجدت {len(news)} خبرًا جديدًا عن مشاريع محتملة", "result")
     o.rest("research", f"آخر قراءة: {len(news)} خبرًا جديدًا", len(news))
     return news
@@ -122,7 +130,7 @@ def tender_analyst(o):
     """فهد: يرصد المنافسات الحكومية الصغيرة."""
     o.work("tender", "يرصد المنافسات الحكومية المطروحة (اعتماد، الأمانات، البلديات)")
     items = []
-    for q in config.TENDER_QUERIES:
+    for q in rotate(config.TENDER_QUERIES, o.s["run_count"], getattr(config, "TENDERS_PER_RUN", 5)):
         try:
             for n in google_news(q, days=7):
                 if not o.seen(n["url"]):
@@ -138,7 +146,7 @@ def tender_analyst(o):
 
 EXTRACT_PROMPT = """أنت أخصائي توليد عملاء لمكتب استشارات هندسية في السعودية يقدم: {services}.
 هذه عناوين أخبار حديثة. استخرج منها فقط الجهات التي قد تحتاج خدماتنا الآن أو قريبًا
-(مالك مشروع، مطور عقاري، مقاول فاز بعقد، جهة حكومية طرحت منافسة تصميم/إشراف).
+(مالك مشروع، مطور عقاري، مقاول فاز بعقد ويحتاج دعمًا هندسيًا أو إشرافًا أو مخططات تنفيذية، مالك مبنى يحتاج ترميمًا أو تقييمًا، مصنع أو منشأة تتوسع، جهة حكومية طرحت منافسة تصميم/إشراف/إنشاء/صيانة).
 تجاهل الأخبار العامة والاقتصادية التي لا تخص مشروعًا محددًا، وتجاهل الشركات العملاقة جدًا (مثل أرامكو ونيوم وروشن) لأنها لا تتعامل عادة مع المكاتب الصغيرة.
 
 الأخبار:
