@@ -110,7 +110,7 @@ def research_analyst(o):
                 if not o.seen(n["url"]):
                     news.append(n)
         except Exception as e:  # noqa: BLE001
-            o.log("research", f"تعذر البحث عن «{q}»: {e}", "error")
+            o.log("research", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "error")
     uniq = {n["url"]: n for n in news}
     news = list(uniq.values())[:40]
     o.log("research", f"وجدت {len(news)} خبرًا جديدًا عن مشاريع محتملة", "result")
@@ -129,7 +129,7 @@ def tender_analyst(o):
                     n["tender"] = True
                     items.append(n)
         except Exception as e:  # noqa: BLE001
-            o.log("tender", f"تعذر البحث عن «{q}»: {e}", "error")
+            o.log("tender", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "error")
     items = list({n["url"]: n for n in items}.values())[:20]
     o.log("tender", f"رصدت {len(items)} خبر منافسة جديد", "result")
     o.rest("tender", f"آخر رصد: {len(items)} منافسة جديدة", len(items))
