@@ -1,4 +1,7 @@
-"""عميل بسيط لـ Google Gemini API (الخطة المجانية)."""
+"""عميل الذكاء الاصطناعي (مجاني):
+- GitHub Models: مجاني مع حساب GitHub ويعمل تلقائيًا داخل GitHub Actions، نستخدمه أولًا للمهام التي لا تحتاج بحثًا.
+- Google Gemini: للمهام التي تحتاج بحث Google، واحتياطي إذا تعذر GitHub Models.
+"""
 import json
 import os
 import re
@@ -35,7 +38,69 @@ def candidates(key):
     return _CANDIDATES
 
 
+GH_API = "https://models.github.ai/inference/chat/completions"
+GH_MODEL = os.environ.get("GITHUB_MODEL", "openai/gpt-4.1-mini")
+_gh_disabled = False
+
+
+def _gh_pick(token):
+    r = requests.get("https://models.github.ai/catalog/models", headers={"Authorization": f"Bearer {token}"}, timeout=30)
+    r.raise_for_status()
+    ids = [m.get("id", "") for m in r.json() if "chat" in str(m.get("supported_output_modalities", "text")) or True]
+    pref = [i for i in ids if re.search(r"gpt.*mini", i) and "audio" not in i and "realtime" not in i]
+    return (sorted(pref) or ids)[-1]
+
+
+def ask_github(prompt, as_json=True):
+    """GitHub Models (مجاني). يعيد النص أو يرمي GeminiError."""
+    global GH_MODEL, _gh_disabled, CALLS
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token or _gh_disabled or os.environ.get("USE_GITHUB_MODELS", "1") == "0":
+        raise GeminiError("GitHub Models غير متاح")
+    sys_msg = "أجب بصيغة JSON صحيحة فقط بدون أي نص إضافي." if as_json else "أجب بنص عادي بدون Markdown."
+    for attempt in range(3):
+        try:
+            r = requests.post(GH_API, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                              json={"model": GH_MODEL, "temperature": 0.4,
+                                    "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": prompt}]}, timeout=120)
+        except requests.RequestException as e:
+            last = str(e); time.sleep(10); continue
+        CALLS += 1
+        last = f"{GH_MODEL} → {r.status_code}: {r.text[:200]}"
+        if r.status_code == 200:
+            return r.json()["choices"][0]["message"]["content"]
+        print("GitHub Models:", last)
+        if r.status_code in (400, 404) and "model" in r.text.lower() and attempt == 0:
+            try:
+                GH_MODEL = _gh_pick(token); continue
+            except Exception:  # noqa: BLE001
+                pass
+        if r.status_code in (401, 403):
+            _gh_disabled = True
+            break
+        if r.status_code == 429:
+            m = re.search(r"(\d+)", r.headers.get("retry-after", "") or "")
+            wait = int(m.group(1)) if m else 30
+            if wait > 90:  # الحصة اليومية انتهت
+                _gh_disabled = True
+                break
+            time.sleep(wait); continue
+        time.sleep(8)
+    raise GeminiError(f"GitHub Models: {last}")
+
+
 def ask(prompt, *, search=False, as_json=True, retries=10):
+    """المهام بدون بحث: GitHub Models أولًا ثم Gemini. المهام التي تحتاج بحثًا: Gemini فقط."""
+    if not search:
+        try:
+            text = ask_github(prompt, as_json)
+            return (parse_json(text) if as_json else text), []
+        except GeminiError as e:
+            print("التحويل إلى Gemini:", e)
+    return ask_gemini(prompt, search=search, as_json=as_json, retries=retries)
+
+
+def ask_gemini(prompt, *, search=False, as_json=True, retries=10):
     """يرسل طلبًا إلى Gemini. search=True يفعّل بحث Google (للمعلومات الحديثة).
     إذا نفدت حصة موديل (429) أو لم يعد متاحًا (404) ينتقل تلقائيًا لموديل آخر مجاني."""
     global _last_call, CALLS, MODEL

@@ -425,21 +425,35 @@ def bd_manager(o, phase):
     if local.hour >= config.DAILY_REPORT_HOUR and not has_today:
         o.work("bdm", "يكتب التقرير اليومي")
         since = (now() - timedelta(days=1)).isoformat()
-        new = [l for l in leads if l["created_at"] >= since]
-        data = [{"name": l["name"], "type": TYPES[l["type"]], "project": l["project"], "score": l.get("score"), "stage": l["stage"]} for l in new[:30]]
-        prompt = f"""أنت مدير تطوير أعمال في مكتب استشارات هندسية. اكتب تقريرًا يوميًا قصيرًا لصاحب المكتب (أقل من 150 كلمة، نقاط):
-أبرز الفرص الجديدة في آخر 24 ساعة، أفضل 3 فرص يجب التواصل معها اليوم ولماذا، وتوصية واحدة.
-العملاء الجدد: {json.dumps(data, ensure_ascii=False)}
-عدد المسودات بانتظار الموافقة: {len(drafts)}"""
-        try:
-            text, _ = gemini.ask(prompt, as_json=False)
-            o.s["reports"].append({"date": today, "text": text.strip()})
-            o.log("bdm", "كتب التقرير اليومي", "result")
-            send_report_whatsapp(o, today, text.strip())
-            if telegram(o, f"📊 التقرير اليومي {today}\n\n{text.strip()}"):
-                o.log("bdm", "أرسل التقرير اليومي على تيليجرام", "result")
-        except Exception as e:  # noqa: BLE001
-            o.log("bdm", f"تعذر كتابة التقرير: {e}", "error")
+        new = sorted([l for l in leads if l["created_at"] >= since], key=lambda l: -(l.get("score") or 0))
+        # الجزء الرقمي يكتبه الكود من البيانات الحقيقية فقط، حتى لا يُختلق شيء
+        lines = [f"📊 التقرير اليومي — {today}", "",
+                 f"• عملاء جدد في آخر 24 ساعة: {len(new)}",
+                 f"• فرص قوية (60+): {len(hot)}",
+                 f"• مسودات بانتظار موافقتك: {len(drafts)}"]
+        if new:
+            lines += ["", "أعلى الفرص الجديدة:"]
+            for l in new[:5]:
+                lines.append(f"{l.get('score') if l.get('score') is not None else '—'} · {l['name']} — {l['project']} ({l['city'] or 'غير محدد'})")
+            data = [{"name": l["name"], "type": TYPES[l["type"]], "project": l["project"], "city": l["city"],
+                     "score": l.get("score"), "reason": l.get("score_reason", ""), "stage": l["stage"]} for l in new[:15]]
+            prompt = f"""أنت مدير تطوير أعمال في مكتب استشارات هندسية سعودي. هذه هي البيانات الحقيقية الوحيدة لديك:
+{json.dumps(data, ensure_ascii=False)}
+اكتب توصية عملية واحدة لليوم (سطرين أو ثلاثة كحد أقصى) عن أي هذه الجهات نبدأ بها ولماذا.
+قواعد صارمة: لا تذكر أي جهة أو رقم أو حدث غير موجود في البيانات أعلاه. لا تستخدم تنسيق Markdown أو نجوم. نص عادي فقط."""
+            try:
+                rec, _ = gemini.ask(prompt, as_json=False)
+                lines += ["", "💡 التوصية:", rec.replace("**", "").replace("#", "").strip()]
+            except Exception as e:  # noqa: BLE001
+                o.log("bdm", f"تعذر كتابة التوصية: {str(e)[:120]}", "error")
+        else:
+            lines += ["", "لا توجد فرص جديدة اليوم. الفريق يواصل البحث كل ساعتين."]
+        text = "\n".join(lines)
+        o.s["reports"].append({"date": today, "text": text, "v": 2})
+        o.log("bdm", "كتب التقرير اليومي", "result")
+        send_report_whatsapp(o, today, text)
+        if telegram(o, text):
+            o.log("bdm", "أرسل التقرير اليومي على تيليجرام", "result")
     o.log("bdm", f"انتهت الدورة: {len(hot)} فرصة قوية، {len(drafts)} مسودة بانتظارك", "result")
     o.rest("bdm", f"يراجع {len(hot)} فرصة قوية و{len(drafts)} مسودة", 1)
 
@@ -452,6 +466,7 @@ def run():
         sys.exit("أضف DASHBOARD_USERS (سطر لكل مستخدم: الاسم:كلمة_المرور)")
     state = store.load(users)
     state["run_count"] += 1
+    state["reports"] = [r for r in state.get("reports", []) if r.get("v") == 2]  # حذف التقارير القديمة غير الموثوقة
     o = Office(state)
     try:
         bd_manager(o, "start")
