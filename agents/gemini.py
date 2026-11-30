@@ -18,7 +18,7 @@ class GeminiError(Exception):
 
 def pick_model(key):
     """إذا لم يعد الموديل الافتراضي متاحًا نختار أحدث موديل «flash» متاح مجانًا تلقائيًا."""
-    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": key, "pageSize": 200}, timeout=30)
+    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 200}, headers={"x-goog-api-key": key}, timeout=30)
     r.raise_for_status()
     names = [m["name"].split("/", 1)[1] for m in r.json().get("models", [])
              if "generateContent" in m.get("supportedGenerationMethods", [])]
@@ -48,7 +48,7 @@ def ask(prompt, *, search=False, as_json=True, retries=4):
         if wait > 0:
             time.sleep(wait)
         _last_call = time.time()
-        r = requests.post(API.format(model=MODEL), params={"key": key}, json=body, timeout=120)
+        r = requests.post(API.format(model=MODEL), headers={"x-goog-api-key": key}, json=body, timeout=120)
         CALLS += 1
         if r.status_code == 404 and attempt == 0:
             MODEL = pick_model(key)

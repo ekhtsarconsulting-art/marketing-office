@@ -216,7 +216,7 @@ async function think(env, c, isAudio) {
   const contents = c.messages.map(m => ({ role: m.role === "model" ? "model" : "user", parts: [{ text: m.text }] }));
   if (isAudio) contents.push({ role: "user", parts: [{ text: "(ملاحظة للنظام: أرسل العميل رسالة صوتية لا يمكنك سماعها، اطلبي منه بلطف كتابة التفاصيل)" }] });
   const body = JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt(env, c) }] }, contents, generationConfig: { temperature: 0.5, responseMimeType: "application/json" } });
-  const call = m => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${env.GEMINI_API_KEY}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  const call = m => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body });
   let model = env.GEMINI_MODEL || (await env.CONV.get("gemini:model")) || "gemini-2.5-flash";
   let r = await call(model);
   if (r.status === 404) { model = await pickModel(env); await env.CONV.put("gemini:model", model); r = await call(model); }
@@ -231,7 +231,7 @@ async function think(env, c, isAudio) {
 
 async function pickModel(env) {
   // الموديل الافتراضي لم يعد متاحًا: نختار أحدث موديل flash تلقائيًا
-  const d = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${env.GEMINI_API_KEY}`)).json();
+  const d = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200`, { headers: { "x-goog-api-key": env.GEMINI_API_KEY } })).json();
   const names = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.split("/")[1])
     .filter(n => n.includes("gemini") && !/image|tts|embedding/.test(n));
   const rank = n => [n.includes("flash"), !n.includes("lite"), !/preview|exp/.test(n), n];
