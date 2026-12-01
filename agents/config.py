@@ -63,18 +63,16 @@ TEAM = [
 # كل دورة تأخذ مجموعة متناوبة منها (NEWS_PER_RUN) حتى لا يحظرنا Google بسبب كثرة الطلبات
 NEWS_PER_RUN = 10
 TENDERS_PER_RUN = 5
-NEWS_QUERIES = [
+NEWS_BASE_QUERIES = [
     # تطوير عقاري
     "إطلاق مشروع سكني جديد",
-    "مشروع تطوير عقاري جديد السعودية",
+    "مشروع تطوير عقاري جديد",
     "توقيع عقد تطوير عقاري",
     "البيع على الخارطة وافي مشروع",
     "شراء أرض لتطوير مشروع",
     "مطور عقاري يعلن مشروع فلل",
     "مخطط سكني جديد معتمد",
-    "مشروع سكني جدة إطلاق",
-    "مشروع الدمام الخبر تطوير",
-    "مشروع تجاري جديد الرياض",
+    "مشروع تجاري جديد",
     "مجمع تجاري جديد إنشاء",
     "مشروع فندقي جديد إنشاء",
     "مشروع مكتبي برج إداري جديد",
@@ -103,7 +101,7 @@ NEWS_QUERIES = [
     "رفع مساحي مشروع أراضي",
 ]
 
-TENDER_QUERIES = [
+TENDER_BASE_QUERIES = [
     "طرح منافسة تصميم وإشراف",
     "منافسة إشراف هندسي أمانة",
     "منصة اعتماد منافسة تصميم",
@@ -118,6 +116,34 @@ TENDER_QUERIES = [
     "منافسة أعمال مساحية رفع مساحي",
 ]
 
+
+# ---------- النطاق الجغرافي: الرياض أولًا ثم باقي مدن المملكة، ولا شيء خارج السعودية ----------
+# كل كلمة بحث أساسية تُلحق بـ «الرياض» (الأولوية) وبـ «السعودية» (باقي المدن).
+# في كل دورة: معظم البحث للرياض، والباقي لبقية المدن.
+NEWS_RIYADH_PER_RUN = 7      # من أصل NEWS_PER_RUN
+TENDERS_RIYADH_PER_RUN = 4   # من أصل TENDERS_PER_RUN
+RIYADH_SCORE_BONUS = 15      # علاوة تقييم لعملاء الرياض
+
+OTHER_CITIES_NEWS = [
+    "مشروع سكني جدة إطلاق",
+    "مشروع الدمام الخبر تطوير",
+    "مشروع مكة المكرمة المدينة المنورة تطوير عقاري",
+    "مشروع القصيم أبها الطائف إنشاء",
+]
+NEWS_QUERIES_RIYADH = [f"{q} الرياض" for q in NEWS_BASE_QUERIES]
+NEWS_QUERIES_OTHER = [f"{q} السعودية" for q in NEWS_BASE_QUERIES] + OTHER_CITIES_NEWS
+NEWS_QUERIES = NEWS_QUERIES_RIYADH + NEWS_QUERIES_OTHER
+
+RIYADH_TENDER_SOURCES = [
+    "منافسة أمانة منطقة الرياض تصميم وإشراف",
+    "الهيئة الملكية لمدينة الرياض منافسة",
+    "هيئة تطوير منطقة الرياض منافسة مشروع",
+    "منصة اعتماد منافسة الرياض هندسية",
+]
+TENDER_QUERIES_RIYADH = [f"{q} الرياض" for q in TENDER_BASE_QUERIES] + RIYADH_TENDER_SOURCES
+TENDER_QUERIES_OTHER = [f"{q} السعودية" for q in TENDER_BASE_QUERIES]
+TENDER_QUERIES = TENDER_QUERIES_RIYADH + TENDER_QUERIES_OTHER
+
 # بحث متناوب (بالذكاء الاصطناعي + بحث Google) عن عملاء مباشرين
 LEADGEN_SEARCHES = [
     "منشورات عامة حديثة لأفراد في السعودية يبحثون عن مكتب هندسي لتصميم فيلا أو استخراج رخصة بناء (منتديات، حراج، X، مواقع إعلانات)",
@@ -131,7 +157,7 @@ LEADGEN_SEARCHES = [
 ]
 
 # كلمات أخبار بديلة لكل بحث أعلاه (تُستخدم إذا انتهت حصة بحث Gemini اليومية)
-LEADGEN_NEWS_FALLBACK = [
+_LEADGEN_NEWS_FALLBACK_BASE = [
     "تصميم فيلا رخصة بناء مكتب هندسي",
     "شركة تطوير عقاري تطلق مشروع",
     "شركة مقاولات تفوز بعقد مشروع",
@@ -142,9 +168,59 @@ LEADGEN_NEWS_FALLBACK = [
     "توسعة مصنع مستودع جديد",
 ]
 
+LEADGEN_NEWS_FALLBACK = [f"{q} الرياض" for q in _LEADGEN_NEWS_FALLBACK_BASE]
+
 # كم شركة يبحث عن أصحاب القرار فيها في كل دورة (كل بحث = طلب من حصة Gemini المجانية)
-INTEL_PER_RUN = 2
+INTEL_PER_RUN = 2   # بحث أصحاب القرار بـ Gemini (يستهلك الحصة)
 # أقل درجة لكتابة مسودة تواصل
 DRAFT_MIN_SCORE = 60
 # ساعة التقرير اليومي بتوقيت الرياض
 DAILY_REPORT_HOUR = 8
+
+# ---------- المصادر الموثوقة ----------
+# لا نقبل من Google News إلا الأخبار المنشورة في هذه المواقع، أو في أي موقع حكومي ينتهي بـ .gov.sa
+TRUSTED_NEWS_DOMAINS = [
+    "spa.gov.sa",            # وكالة الأنباء السعودية (واس)
+    "argaam.com",            # أرقام: إعلانات الشركات المدرجة وترسية العقود
+    "saudiexchange.sa",      # تداول السعودية: إعلانات الشركات الرسمية
+    "aleqt.com",             # صحيفة الاقتصادية
+    "alriyadh.com",          # جريدة الرياض
+    "okaz.com.sa",           # عكاظ
+    "al-jazirah.com",        # الجزيرة
+    "alyaum.com",            # اليوم
+    "almadina.com",          # المدينة
+    "maaal.com",             # مال
+    "mubasher.info",         # مباشر
+    "asharqbusiness.com",    # الشرق للأخبار الاقتصادية
+    "cnbcarabia.com",        # CNBC عربية
+    "alarabiya.net",         # العربية
+    "arabnews.com",
+    "saudigazette.com.sa",
+    "zawya.com",
+]
+# مواقع حكومية مهمة نبحث فيها مباشرة (أمانات، هيئات، وزارات)
+GOV_SITE_QUERIES = [
+    "site:alriyadh.gov.sa مشروع",
+    "site:rcrc.gov.sa مشروع",
+    "site:momah.gov.sa منافسة مشروع",
+    "site:spa.gov.sa ترسية عقد الرياض",
+    "site:housing.sa مشروع سكني",
+]
+
+# الشركات الفائزة بالعقود والمناقصات (مقاولون ومطورون): نبحث عنها في أرقام وتداول وواس
+AWARD_QUERIES = [
+    "site:argaam.com ترسية مشروع",
+    "site:argaam.com توقيع عقد مقاولات",
+    "site:argaam.com تطوير عقاري توقيع عقد",
+    "site:spa.gov.sa ترسية مشروع",
+    "ترسية منافسة على شركة الرياض",
+    "فوز شركة بعقد إنشاء الرياض",
+]
+AWARDS_PER_RUN = 3
+
+# منصة اعتماد: قراءة المنافسات الجديدة مباشرة من صفحة الزوار
+ETIMAD_ENABLED = True
+ETIMAD_PAGES = 3
+
+# كم جهة نجمع بيانات تواصلها في كل دورة (من مواقعها الرسمية، مجانًا)
+CONTACTS_PER_RUN = 6

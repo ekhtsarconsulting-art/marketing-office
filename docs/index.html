@@ -395,13 +395,27 @@ function renderLeads(){
    ${openRow===l.id?detailRow(l):""}`).join("");
   document.querySelectorAll("tr.row").forEach(r=>r.onclick=()=>{openRow=openRow===r.dataset.id?null:r.dataset.id;renderLeads();});
 }
+function contactBlock(l,c){
+  const phones=[...new Set([c.phone,...(c.phones||[])].filter(Boolean))];
+  const emails=[...new Set([c.email,...(c.emails||[])].filter(Boolean))];
+  const soc=c.social||{};
+  const rows=[];
+  if(phones.length)rows.push(`<div>📞 ${phones.map(p=>`<a href="tel:${esc(p)}" dir="ltr">${esc(p)}</a>`).join(" · ")}</div>`);
+  if(emails.length)rows.push(`<div>✉️ ${emails.map(e=>`<a href="mailto:${esc(e)}" dir="ltr">${esc(e)}</a>`).join(" · ")}</div>`);
+  if(safeUrl(l.website))rows.push(`<div>🌐 <a href="${esc(l.website)}" target="_blank" rel="noopener" dir="ltr">${esc(l.website.replace(/^https?:\/\//,""))}</a></div>`);
+  if(safeUrl(c.map))rows.push(`<div>📍 <a href="${esc(c.map)}" target="_blank" rel="noopener">${c.map_is_search?"البحث عن موقع الشركة في الخرائط":"موقع الشركة على الخريطة"}</a></div>`);
+  const s=[["linkedin","لينكدإن"],["x","X"],["instagram","إنستغرام"]].filter(([k])=>safeUrl(soc[k])).map(([k,n])=>`<a href="${esc(soc[k])}" target="_blank" rel="noopener">${n}</a>`);
+  if(s.length)rows.push(`<div>🔗 ${s.join(" · ")}</div>`);
+  if(l.deadline)rows.push(`<div>⏳ آخر موعد لتقديم العروض: ${esc(l.deadline)}</div>`);
+  return `<h4 style="margin-top:12px">بيانات التواصل</h4>`+(rows.join("")||`<div class="note">${l.type==="individual"?"عميل فرد: التواصل من خلال رابط المصدر.":l.contacts_done?"لم نجد بيانات تواصل منشورة.":"سيجمعها عبدالله في الدورات القادمة."}</div>`);
+}
 function detailRow(l){
   const dms=(l.decision_makers||[]).map(d=>`<div>• <b>${esc(d.name)}</b> · ${esc(d.title)} ${safeUrl(d.linkedin)?`· <a href="${esc(d.linkedin)}" target="_blank" rel="noopener">لينكدإن</a>`:""} ${safeUrl(d.source)?`· <a href="${esc(d.source)}" target="_blank" rel="noopener">المصدر</a>`:""}</div>`).join("")
     ||`<div class="note">${l.type==="individual"?"عميل فرد: التواصل من خلال رابط المنشور.":"لم يُبحث عنهم بعد أو لم يظهر اسم مؤكد."}</div>`;
   const c=l.contact||{};
   return `<tr class="detail"><td colspan="6"><div class="grid2">
     <div><h4>أصحاب القرار</h4>${dms}
-      ${c.email||c.phone?`<h4 style="margin-top:12px">تواصل رسمي</h4><div>${esc(c.email)} ${esc(c.phone)}</div>`:""}</div>
+      ${contactBlock(l,c)}</div>
     <div><h4>لماذا هذه الدرجة؟</h4><div>${esc(l.score_reason||"—")} ${l.interest?`<span class="tag">اهتمام ${esc(l.interest)}</span>`:""}</div>
       <h4 style="margin-top:12px">الخدمات المناسبة</h4><div>${(l.services||[]).map(s=>`<span class="tag">${esc(s)}</span>`).join("")}</div>
       <h4 style="margin-top:12px">المصادر</h4>

@@ -5,6 +5,7 @@
     DASHBOARD_USERS="majed:كلمة_سر" python agents/run.py --demo   # بيانات تجريبية بدون Gemini
 """
 import hashlib
+import re
 import time
 import json
 import os
@@ -17,12 +18,65 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
+import contacts  # noqa: E402
+import etimad  # noqa: E402
 import gemini  # noqa: E402
 import store  # noqa: E402
 
 RIYADH = timezone(timedelta(hours=3))
 RUN_INTERVAL_HOURS = int(os.environ.get("RUN_INTERVAL_HOURS", "2"))
 TYPES = {"individual": "فرد", "developer": "شركة تطوير عقاري", "contractor": "شركة مقاولات", "government": "جهة حكومية", "other": "أخرى"}
+
+
+# ======================= النطاق الجغرافي =======================
+def _norm(text):
+    t = re.sub(r"[\u064B-\u0652\u0640]", "", str(text or "").lower())
+    return re.sub(r"[أإآ]", "ا", t)
+
+
+def _tokens(text):
+    """كلمات النص مع نسخ بلا حروف الجر والتعريف (بمصر، في الرياض، والرياض...)."""
+    out = set()
+    for w in re.findall(r"\w+", _norm(text)):
+        out.add(w)
+        for pre in ("وبال", "بال", "وال", "لل", "ال", "و", "ب", "ل", "ك"):
+            if w.startswith(pre) and len(w) > len(pre) + 1:
+                out.add(w[len(pre):])
+    return out
+
+
+SAUDI_WORDS = {_norm(x) for x in ("السعودية", "سعودي", "سعوديه", "saudi", "ksa")}
+FOREIGN_WORDS = {_norm(x) for x in (
+    "الامارات", "دبي", "ابوظبي", "الشارقة", "عجمان", "راس الخيمة", "مصر", "القاهرة", "الاسكندرية", "الجيزة",
+    "الكويت", "قطر", "الدوحة", "البحرين", "المنامة", "عمان", "مسقط", "الاردن", "العراق", "بغداد",
+    "لبنان", "بيروت", "سوريا", "اليمن", "السودان", "الخرطوم", "المغرب", "الجزائر", "تونس", "ليبيا",
+    "تركيا", "اسطنبول", "باكستان", "الهند", "ماليزيا", "لندن", "بريطانيا", "امريكا",
+    "dubai", "uae", "egypt", "cairo", "qatar", "kuwait", "oman", "bahrain", "jordan", "turkey", "london",
+)}
+RIYADH_WORDS = {_norm(x) for x in ("الرياض", "riyadh", "الدرعية", "الخرج", "القدية", "المزاحمية", "ضرما", "الدوادمي")}
+SAUDI_CITY_WORDS = RIYADH_WORDS | {_norm(x) for x in (
+    "جدة", "مكة", "المدينة", "المنورة", "الدمام", "الخبر", "الظهران", "الاحساء", "الهفوف", "القطيف", "الجبيل",
+    "الطائف", "ابها", "خميس", "جازان", "نجران", "تبوك", "حائل", "بريدة", "عنيزة", "القصيم", "ينبع", "الباحة",
+    "عرعر", "سكاكا", "الجوف", "رابغ",
+)}
+
+
+def is_riyadh(city):
+    return bool(_tokens(city) & RIYADH_WORDS)
+
+
+def in_saudi(row):
+    """يقرر هل الجهة داخل السعودية. لا يخمّن: إن لم تُذكر الدولة نعتمد على المدينة والنص."""
+    country, city = _tokens(row.get("country")), _tokens(row.get("city"))
+    if country:
+        # الدولة مذكورة صراحة
+        return bool(country & SAUDI_WORDS) and not (city & FOREIGN_WORDS)
+    if city & FOREIGN_WORDS:
+        return False
+    if city & SAUDI_CITY_WORDS:
+        return True
+    text = _tokens(" ".join(str(row.get(k) or "") for k in ("name", "project", "source_title")))
+    return not (text & FOREIGN_WORDS)
 
 
 def now():
@@ -94,8 +148,31 @@ def google_news(query, days=3, limit=8):
             "url": (it.findtext("link") or "").strip(),
             "date": it.findtext("pubDate") or "",
             "source": (it.findtext("source") or "").strip(),
+            "source_site": (it.find("source").get("url", "") if it.find("source") is not None else ""),
         })
+    for n in items:
+        n["trusted"] = is_trusted(n["source_site"])
     return items
+
+
+def is_trusted(site_url):
+    """هل الخبر من موقع موثوق (قائمة المواقع في config أو أي موقع حكومي .gov.sa)؟"""
+    host = urllib.parse.urlparse(site_url if "//" in site_url else "https://" + site_url).netloc.lower().removeprefix("www.")
+    if not host:
+        return False
+    if host.endswith(".gov.sa") or host == "gov.sa":
+        return True
+    return any(host == d or host.endswith("." + d) for d in getattr(config, "TRUSTED_NEWS_DOMAINS", []))
+
+
+def friendly_error(e):
+    """رسالة مفهومة بدل نص الخطأ التقني الطويل."""
+    t = str(e)
+    if "429" in t or "RESOURCE_EXHAUSTED" in t or "quota" in t.lower():
+        return "انتهت حصة البحث المجانية لهذا اليوم (تتجدد تلقائيًا)، وأكملنا بالمصادر البديلة"
+    if "503" in t or "overloaded" in t.lower() or "timeout" in t.lower():
+        return "خدمة الذكاء الاصطناعي مزدحمة الآن، سنعيد المحاولة في الدورة القادمة"
+    return t[:160]
 
 
 # ======================= الموظفون =======================
@@ -112,16 +189,27 @@ def research_analyst(o):
     """سارة: تقرأ الأخبار العقارية والإنشائية."""
     o.work("research", "تقرأ أخبار المشاريع العقارية والإنشائية الجديدة")
     news = []
-    for q in rotate(config.NEWS_QUERIES, o.s["run_count"], getattr(config, "NEWS_PER_RUN", 10)):
+    total = getattr(config, "NEWS_PER_RUN", 10)
+    n_r = min(total, getattr(config, "NEWS_RIYADH_PER_RUN", 7))
+    queries = rotate(config.NEWS_QUERIES_RIYADH, o.s["run_count"], n_r) + rotate(config.NEWS_QUERIES_OTHER, o.s["run_count"], total - n_r)
+    queries += rotate(getattr(config, "GOV_SITE_QUERIES", []), o.s["run_count"], 2)
+    dropped = 0
+    for q in queries:
         try:
-            for n in google_news(q):
-                if not o.seen(n["url"]):
-                    news.append(n)
+            for n in google_news(q, days=7 if q.startswith("site:") else 3):
+                if o.seen(n["url"]):
+                    continue
+                if not n["trusted"]:
+                    dropped += 1
+                    continue
+                news.append(n)
         except Exception as e:  # noqa: BLE001
-            o.log("research", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "error")
+            o.log("research", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "info")
     uniq = {n["url"]: n for n in news}
     news = list(uniq.values())[:45]
-    o.log("research", f"وجدت {len(news)} خبرًا جديدًا عن مشاريع محتملة", "result")
+    if dropped:
+        o.log("research", f"استبعدت {dropped} خبرًا من مواقع غير موثوقة")
+    o.log("research", f"وجدت {len(news)} خبرًا جديدًا من مصادر موثوقة", "result")
     o.rest("research", f"آخر قراءة: {len(news)} خبرًا جديدًا", len(news))
     return news
 
@@ -130,16 +218,42 @@ def tender_analyst(o):
     """فهد: يرصد المنافسات الحكومية الصغيرة."""
     o.work("tender", "يرصد المنافسات الحكومية المطروحة (اعتماد، الأمانات، البلديات)")
     items = []
-    for q in rotate(config.TENDER_QUERIES, o.s["run_count"], getattr(config, "TENDERS_PER_RUN", 5)):
+    total = getattr(config, "TENDERS_PER_RUN", 5)
+    n_r = min(total, getattr(config, "TENDERS_RIYADH_PER_RUN", 4))
+    queries = rotate(config.TENDER_QUERIES_RIYADH, o.s["run_count"], n_r) + rotate(config.TENDER_QUERIES_OTHER, o.s["run_count"], total - n_r)
+    # 1) منصة اعتماد مباشرة (المصدر الرسمي للمنافسات الحكومية)
+    if getattr(config, "ETIMAD_ENABLED", True):
+        o.work("tender", "يقرأ المنافسات الجديدة من منصة اعتماد")
+        et, err = etimad.fetch(pages=getattr(config, "ETIMAD_PAGES", 3))
+        et = [n for n in et if not o.seen(n["url"])]
+        et.sort(key=lambda n: n.get("city_hint") != "الرياض")  # الرياض أولًا
+        items += et[:20]
+        if err:
+            o.log("tender", f"منصة اعتماد غير متاحة الآن ({err})، أكملت من الأخبار الرسمية")
+        else:
+            o.log("tender", f"وجدت {len(et)} منافسة هندسية جديدة على منصة اعتماد", "result")
+    # 2) أخبار المنافسات من المصادر الموثوقة
+    for q in queries:
         try:
             for n in google_news(q, days=7):
-                if not o.seen(n["url"]):
+                if not o.seen(n["url"]) and n["trusted"]:
                     n["tender"] = True
                     items.append(n)
         except Exception as e:  # noqa: BLE001
-            o.log("tender", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "error")
-    items = list({n["url"]: n for n in items}.values())[:20]
-    o.log("tender", f"رصدت {len(items)} خبر منافسة جديد", "result")
+            o.log("tender", f"تعذر البحث في الأخبار بالكلمات «{q}» (سنعيد المحاولة في الدورة القادمة): {str(e)[:60]}", "info")
+    # 3) الشركات الفائزة بالعقود والمناقصات (مقاولون ومطورون)
+    awards = 0
+    for q in rotate(getattr(config, "AWARD_QUERIES", []), o.s["run_count"], getattr(config, "AWARDS_PER_RUN", 3)):
+        try:
+            for n in google_news(q, days=14):
+                if not o.seen(n["url"]) and n["trusted"]:
+                    n["award"] = True
+                    items.append(n)
+                    awards += 1
+        except Exception as e:  # noqa: BLE001
+            o.log("tender", f"تعذر البحث عن الفائزين بالعقود «{q}»: {str(e)[:60]}", "info")
+    items = list({n["url"]: n for n in items}.values())[:35]
+    o.log("tender", f"رصدت {len(items)} منافسة وخبر ترسية جديد، منها {awards} عن شركات فازت بعقود", "result")
     o.rest("tender", f"آخر رصد: {len(items)} منافسة جديدة", len(items))
     return items
 
@@ -147,6 +261,8 @@ def tender_analyst(o):
 EXTRACT_PROMPT = """أنت أخصائي توليد عملاء لمكتب استشارات هندسية في السعودية يقدم: {services}.
 هذه عناوين أخبار حديثة. استخرج منها فقط الجهات التي قد تحتاج خدماتنا الآن أو قريبًا
 (مالك مشروع، مطور عقاري، مقاول فاز بعقد ويحتاج دعمًا هندسيًا أو إشرافًا أو مخططات تنفيذية، مالك مبنى يحتاج ترميمًا أو تقييمًا، مصنع أو منشأة تتوسع، جهة حكومية طرحت منافسة تصميم/إشراف/إنشاء/صيانة).
+قاعدة جغرافية صارمة: اقبل فقط الجهات والمشاريع داخل المملكة العربية السعودية، والأولوية لمدينة الرياض وضواحيها. ارفض أي خبر أو شركة أو مشروع خارج السعودية، حتى لو كانت الشركة سعودية. لا تخمّن المدينة: إن لم تُذكر صراحة في الخبر اترك city فارغًا.
+في أخبار الترسية وتوقيع العقود: العميل هو الشركة الفائزة بالعقد (المقاول أو المطور) لأنها تحتاج تصميمًا أو إشرافًا أو مخططات تنفيذية، فاذكر اسمها هي.
 تجاهل الأخبار العامة والاقتصادية التي لا تخص مشروعًا محددًا، وتجاهل الشركات العملاقة جدًا (مثل أرامكو ونيوم وروشن) لأنها لا تتعامل عادة مع المكاتب الصغيرة.
 
 الأخبار:
@@ -154,7 +270,7 @@ EXTRACT_PROMPT = """أنت أخصائي توليد عملاء لمكتب است�
 
 أعد JSON فقط بهذا الشكل:
 [{{"news_index": رقم الخبر, "name": "اسم الجهة", "type": "developer|contractor|government|individual|other",
-  "project": "وصف المشروع باختصار", "city": "المدينة أو فارغ",
+  "project": "وصف المشروع باختصار", "city": "المدينة أو فارغ", "country": "الدولة كما في الخبر أو فارغ",
   "signal": "لماذا هذه فرصة لنا (جملة)", "services": ["الخدمات المناسبة من قائمتنا"]}}]
 أعد [] إذا لا يوجد شيء مناسب."""
 
@@ -168,7 +284,7 @@ def extract_from_news(o, news):
         try:
             rows, _ = gemini.ask(EXTRACT_PROMPT.format(services="، ".join(config.COMPANY["services"]), news=listing))
         except Exception as e:  # noqa: BLE001
-            o.fail("leadgen", e)
+            o.log("leadgen", friendly_error(e), "info")
             break  # الأخبار غير المعالجة تبقى للدورة القادمة
         for r in rows if isinstance(rows, list) else []:
             if not isinstance(r, dict):
@@ -177,6 +293,10 @@ def extract_from_news(o, news):
             src = batch[idx] if isinstance(idx, int) and 0 <= idx < len(batch) else {}
             if src.get("tender"):
                 r["type"] = "government" if r.get("type") in (None, "", "other") else r["type"]
+            if src.get("city_hint") and not r.get("city"):
+                r["city"] = src["city_hint"]
+            if src.get("deadline"):
+                r["deadline"] = src["deadline"]
             found.append({**r, "source_url": src.get("url", ""), "source_title": src.get("title", "")})
         for n in batch:
             o.mark(n["url"])
@@ -194,10 +314,13 @@ def lead_gen_specialist(o, news):
     # بحث مباشر متناوب
     q = config.LEADGEN_SEARCHES[o.s["run_count"] % len(config.LEADGEN_SEARCHES)]
     o.work("leadgen", f"تبحث في المواقع: {q[:70]}…")
+    in_riyadh_turn = o.s["run_count"] % 3 != 2  # ثلثا الدورات للرياض فقط، والثلث لباقي المدن
+    scope = "مدينة الرياض وضواحيها فقط" if in_riyadh_turn else "مدن السعودية الأخرى (جدة، الدمام، الخبر، مكة، المدينة، وغيرها) وليس الرياض"
     prompt = f"""ابحث في الويب عن: {q}
+النطاق الجغرافي: {scope}. اقبل فقط ما هو داخل المملكة العربية السعودية، وارفض أي مشروع أو شركة خارجها. لا تخمّن المدينة: إن لم تُذكر في المصدر اتركها فارغة.
 نحن مكتب استشارات هندسية يقدم: {"، ".join(config.COMPANY["services"])}.
 أعطني حتى 5 فرص حقيقية حديثة (آخر 60 يومًا) مع رابط المصدر لكل واحدة. لا تخترع أسماء أو روابط.
-أعد JSON فقط: [{{"name": "...", "type": "developer|contractor|government|individual|other", "project": "...", "city": "...",
+أعد JSON فقط: [{{"name": "...", "type": "developer|contractor|government|individual|other", "project": "...", "city": "...", "country": "السعودية",
 "signal": "...", "services": ["..."], "source_url": "...", "website": "الموقع الرسمي إن وجد"}}]"""
     try:
         rows, sources = gemini.ask(prompt, search=True)
@@ -207,7 +330,7 @@ def lead_gen_specialist(o, news):
             r["source_title"] = "بحث مباشر"
             new_leads.append(r)
     except Exception as e:  # noqa: BLE001
-        o.log("leadgen", f"تعذر البحث المباشر (حصة البحث اليومية): {str(e)[:120]}", "error")
+        o.log("leadgen", f"البحث المباشر: {friendly_error(e)}")
         fb = config.LEADGEN_NEWS_FALLBACK[o.s["run_count"] % len(config.LEADGEN_NEWS_FALLBACK)]
         o.work("leadgen", f"تبحث بدلًا من ذلك في الأخبار عن: {fb}")
         try:
@@ -228,9 +351,13 @@ def crm_coordinator(o, rows):
     """هيا: تمنع التكرار وتضيف العملاء الجدد للقائمة."""
     o.work("crm", f"تنظم {len(rows)} سجلًا وتحذف المكرر")
     added = []
+    rejected = 0
     for r in rows:
         name = (r.get("name") or "").strip()
         if not name:
+            continue
+        if not in_saudi(r):
+            rejected += 1
             continue
         existing = o.find_lead(name)
         if existing:
@@ -243,12 +370,14 @@ def crm_coordinator(o, rows):
             "name": name,
             "type": r.get("type") if r.get("type") in TYPES else "other",
             "project": r.get("project", ""),
-            "city": r.get("city", ""),
+            "city": (r.get("city") or "").strip() or "غير محدد",
+            "country": "السعودية",
             "signal": r.get("signal", ""),
             "services": r.get("services", []),
             "source_url": r.get("source_url", ""),
             "source_title": r.get("source_title", ""),
             "website": r.get("website", ""),
+            "deadline": r.get("deadline", ""),
             "decision_makers": [],
             "score": None,
             "stage": "new",
@@ -257,14 +386,17 @@ def crm_coordinator(o, rows):
         }
         o.s["leads"].append(lead)
         added.append(lead)
-    o.log("crm", f"أضفت {len(added)} عميلًا جديدًا (المجموع {len(o.s['leads'])})", "result")
+    if rejected:
+        o.log("crm", f"رفضت {rejected} جهة لأنها خارج المملكة", "info")
+    riyadh = sum(1 for l in added if is_riyadh(l["city"]))
+    o.log("crm", f"أضفت {len(added)} عميلًا جديدًا، منهم {riyadh} في الرياض (المجموع {len(o.s['leads'])})", "result")
     o.rest("crm", f"القائمة فيها {len(o.s['leads'])} عميلًا", len(added))
     return added
 
 
 QUALIFY_PROMPT = """أنت أخصائي تأهيل عملاء لمكتب استشارات هندسية سعودي صغير يقدم: {services}.
 قيّم كل عميل محتمل من 0 إلى 100 حسب: حاجته الفعلية لخدماتنا الآن، توقيت المشروع (مبكر = أفضل لأن التصميم والرخص تأتي أولًا)،
-وحجمه المناسب لمكتب صغير/متوسط، وإمكانية الوصول لصاحب القرار.
+وحجمه المناسب لمكتب صغير/متوسط، وإمكانية الوصول لصاحب القرار. لا تقيّم الموقع الجغرافي (يُضاف تلقائيًا).
 العملاء:
 {leads}
 أعد JSON فقط: [{{"id": "...", "score": رقم, "reason": "سبب مختصر", "interest": "مرتفع|متوسط|منخفض"}}]"""
@@ -288,7 +420,9 @@ def qualification_specialist(o):
     for r in rows if isinstance(rows, list) else []:
         l = by_id.get(r.get("id"))
         if l:
-            l.update(score=int(r.get("score") or 0), score_reason=r.get("reason", ""), interest=r.get("interest", ""), updated_at=iso())
+            base = max(0, min(100, int(r.get("score") or 0)))
+            bonus = getattr(config, "RIYADH_SCORE_BONUS", 15) if is_riyadh(l.get("city")) else 0
+            l.update(score=min(100, base + bonus), score_reason=r.get("reason", ""), interest=r.get("interest", ""), updated_at=iso())
             if l["stage"] == "new":
                 l["stage"] = "qualified"
             n += 1
@@ -308,30 +442,51 @@ INTEL_PROMPT = """ابحث في الويب (المصادر العامة فقط: 
 
 
 def sales_intel_researcher(o):
-    """عبدالله: يحدد أصحاب القرار لأقوى الفرص."""
-    todo = sorted(
-        [l for l in o.s["leads"] if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and not l.get("intel_done") and l["type"] != "individual"],
-        key=lambda l: -(l.get("score") or 0),
-    )[: config.INTEL_PER_RUN]
-    if not todo:
-        o.rest("intel", "لا توجد فرص جديدة تحتاج بحثًا")
-        return
+    """عبدالله: يجمع بيانات التواصل (هاتف، بريد، موقع، خريطة) ثم أصحاب القرار لأقوى الفرص."""
+    hot = sorted([l for l in o.s["leads"] if (l.get("score") or 0) >= config.DRAFT_MIN_SCORE and l["type"] != "individual"],
+                 key=lambda l: (not is_riyadh(l.get("city")), -(l.get("score") or 0)))
+    # 1) بيانات التواصل من المواقع الرسمية (مجاني، لا يستهلك حصة الذكاء الاصطناعي)
+    need = [l for l in hot if not l.get("contacts_done")][: getattr(config, "CONTACTS_PER_RUN", 6)]
+    found = 0
+    for l in need:
+        o.work("intel", f"يجمع أرقام وبريد وموقع «{l['name']}»")
+        try:
+            c = contacts.enrich(l)
+        except Exception as e:  # noqa: BLE001
+            o.log("intel", f"«{l['name']}»: تعذر جمع بيانات التواصل ({str(e)[:60]})", "info")
+            continue
+        old = l.get("contact") or {}
+        l["website"] = l.get("website") or c["website"]
+        l["contact"] = {**c, "email": old.get("email") or c["email"], "phone": old.get("phone") or c["phone"]}
+        l["contacts_done"] = True
+        l["updated_at"] = iso()
+        got = [x for x in (l["contact"]["phone"] and "هاتف", l["contact"]["email"] and "بريد", l["website"] and "موقع") if x]
+        if got:
+            found += 1
+        o.log("intel", f"«{l['name']}»: " + ("وجدت " + "، ".join(got) if got else "لم أجد موقعًا رسميًا، أضفت رابط البحث في الخرائط"),
+              "result" if got else "info")
+    # 2) أصحاب القرار عبر بحث Gemini (يستهلك الحصة اليومية، لذلك عدد قليل)
+    todo = [l for l in hot if not l.get("intel_done")][: config.INTEL_PER_RUN]
     for l in todo:
         o.work("intel", f"يبحث عن أصحاب القرار في «{l['name']}»")
         try:
             r, sources = gemini.ask(INTEL_PROMPT.format(name=l["name"], type=TYPES[l["type"]], city=l["city"], project=l["project"]), search=True)
         except Exception as e:  # noqa: BLE001
-            o.fail("intel", e)
-            return
+            o.log("intel", f"أصحاب القرار: {friendly_error(e)}")
+            break
         r = r if isinstance(r, dict) else {}
         l["website"] = l.get("website") or r.get("website", "")
-        l["contact"] = {"email": r.get("company_email", ""), "phone": r.get("company_phone", "")}
-        l["decision_makers"] = [d for d in r.get("decision_makers", []) if d.get("name")][:4]
+        c = l.setdefault("contact", {})
+        c["email"] = c.get("email") or r.get("company_email", "")
+        c["phone"] = c.get("phone") or r.get("company_phone", "")
+        if not c.get("map"):
+            c["map"], c["map_is_search"] = contacts.maps_link(l["name"], l.get("city", "")), True
+        l["decision_makers"] = [d for d in r.get("decision_makers", []) if isinstance(d, dict) and d.get("name")][:4]
         l["intel_sources"] = sources[:5]
         l["intel_done"] = True
         l["updated_at"] = iso()
         o.log("intel", f"«{l['name']}»: وجدت {len(l['decision_makers'])} من أصحاب القرار", "result")
-    o.rest("intel", f"آخر بحث: {len(todo)} جهات", len(todo))
+    o.rest("intel", f"آخر بحث: بيانات تواصل لـ {found} من {len(need)} جهات", found)
 
 
 OUTREACH_PROMPT = """أنت أخصائي تواصل تسويقي في {company} (مكتب استشارات هندسية سعودي) يقدم: {services}.
@@ -499,6 +654,10 @@ def run():
     state["run_count"] += 1
     state["reports"] = [r for r in state.get("reports", []) if r.get("v") == 2]  # حذف التقارير القديمة غير الموثوقة
     o = Office(state)
+    before = len(state["leads"])
+    state["leads"] = [l for l in state["leads"] if in_saudi(l)]
+    if len(state["leads"]) < before:
+        o.log("crm", f"حذفت {before - len(state['leads'])} عميلًا من خارج المملكة", "info")
     try:
         bd_manager(o, "start")
         news = research_analyst(o) + tender_analyst(o)

@@ -42,6 +42,7 @@ GH_API = "https://models.github.ai/inference/chat/completions"
 GH_MODEL = os.environ.get("GITHUB_MODEL", "openai/gpt-4.1-mini")
 _gh_disabled = False
 LAST_ENGINE = ""
+_gem_out = False
 
 
 def _gh_pick(token):
@@ -168,10 +169,12 @@ def ask(prompt, *, search=False, as_json=True, retries=10):
 def ask_gemini(prompt, *, search=False, as_json=True, retries=10):
     """يرسل طلبًا إلى Gemini. search=True يفعّل بحث Google (للمعلومات الحديثة).
     إذا نفدت حصة موديل (429) أو لم يعد متاحًا (404) ينتقل تلقائيًا لموديل آخر مجاني."""
-    global _last_call, CALLS, MODEL
+    global _last_call, CALLS, MODEL, _gem_out
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise GeminiError("GEMINI_API_KEY غير موجود")
+    if _gem_out:
+        raise GeminiError("429 quota: حصة Gemini اليومية انتهت في هذه الدورة")
 
     def build(with_search):
         body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4}}
@@ -230,6 +233,8 @@ def ask_gemini(prompt, *, search=False, as_json=True, retries=10):
     else:
         raise GeminiError(f"تعذر الوصول إلى Gemini: {last}")
     if r.status_code != 200:
+        if r.status_code == 429:
+            _gem_out = True  # لا نعيد المحاولة في بقية الدورة حتى لا نضيع الوقت
         raise GeminiError(f"لا يوجد موديل متاح بحصة مجانية: {last}")
     data = r.json()
     try:
