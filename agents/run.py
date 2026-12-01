@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 import contacts  # noqa: E402
 import etimad  # noqa: E402
+import individuals  # noqa: E402
 import gemini  # noqa: E402
 import store  # noqa: E402
 
@@ -347,6 +348,52 @@ def lead_gen_specialist(o, news):
     return new_leads
 
 
+REQUEST_PROMPT = """أنت تعمل في {company}، مكتب استشارات هندسية في الرياض يقدم: {services}.
+هذه نتائج بحث لمنشورات عامة. حدد فقط المنشورات التي يكتب فيها شخص (فرد) أنه يحتاج الآن خدمة من خدماتنا داخل السعودية.
+تجاهل: إعلانات المكاتب والمهندسين عن أنفسهم، والأخبار، والمقالات، وأي شيء خارج السعودية.
+لكل طلب حقيقي اكتب ردًا قصيرًا مهذبًا (40 كلمة كحد أقصى) يُكتب تعليقًا أو رسالة لصاحب المنشور: يعرّف بالمكتب ويعرض المساعدة ويطلب التواصل، بدون أسعار أو وعود.
+المنشورات:
+{items}
+أعد JSON فقط: [{{"index": رقم, "need": "ماذا يحتاج باختصار", "city": "المدينة أو فارغ", "service": "الخدمة المناسبة", "reply": "نص الرد"}}]
+أعد [] إذا لا يوجد طلب حقيقي."""
+
+
+def individual_requests(o):
+    """نورة: ترصد طلبات الأفراد العلنية لمكتب هندسي وتقترح ردًا (لا ترسل شيئًا)."""
+    qs = rotate(getattr(config, "INDIVIDUAL_QUERIES", []), o.s["run_count"], getattr(config, "INDIVIDUAL_QUERIES_PER_RUN", 4))
+    if not qs:
+        return
+    o.work("leadgen", "تبحث عن أفراد يطلبون مكتبًا هندسيًا في حراج وX")
+    posts = [p for p in individuals.search(qs) if not o.seen(p["url"])][:20]
+    reqs = o.s.setdefault("requests", [])
+    if not posts:
+        o.log("leadgen", "لم أجد طلبات أفراد جديدة هذه الدورة")
+        return
+    listing = "\n".join(f"{i}. {p['title']} — {p['snippet'][:300]} ({urllib.parse.urlparse(p['url']).netloc})" for i, p in enumerate(posts))
+    c = config.COMPANY
+    try:
+        rows, _ = gemini.ask(REQUEST_PROMPT.format(company=c["name"], services="، ".join(c["services"][:12]), items=listing))
+    except Exception as e:  # noqa: BLE001
+        o.log("leadgen", f"طلبات الأفراد: {friendly_error(e)}")
+        return
+    n = 0
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("index"), int) or not 0 <= r["index"] < len(posts):
+            continue
+        p = posts[r["index"]]
+        if not in_saudi({"city": r.get("city"), "project": p["title"] + " " + p["snippet"]}):
+            continue
+        reqs.append({"id": lid(p["url"]), "url": p["url"], "title": p["title"], "snippet": p["snippet"][:400],
+                     "site": urllib.parse.urlparse(p["url"]).netloc.removeprefix("www."), "need": r.get("need", ""),
+                     "city": (r.get("city") or "").strip() or "غير محدد", "service": r.get("service", ""),
+                     "reply": r.get("reply", ""), "found_at": iso()})
+        n += 1
+    for p in posts:
+        o.mark(p["url"])
+    o.s["requests"] = reqs[-200:]
+    o.log("leadgen", f"وجدت {n} طلبًا من أفراد يحتاجون مكتبًا هندسيًا (راجعها في تبويب «طلبات أفراد»)", "result")
+
+
 def crm_coordinator(o, rows):
     """هيا: تمنع التكرار وتضيف العملاء الجدد للقائمة."""
     o.work("crm", f"تنظم {len(rows)} سجلًا وتحذف المكرر")
@@ -663,6 +710,7 @@ def run():
         news = research_analyst(o) + tender_analyst(o)
         rows = lead_gen_specialist(o, news)
         crm_coordinator(o, rows)
+        individual_requests(o)
         qualification_specialist(o)
         sales_intel_researcher(o)
         outreach_specialist(o)

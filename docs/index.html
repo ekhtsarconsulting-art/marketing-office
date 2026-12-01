@@ -203,6 +203,7 @@ a{color:var(--blue)}
   <main>
     <div class="tabs" id="tabs">
       <button class="tab on" data-p="leads">العملاء المحتملون <span class="n" id="nLeads">0</span></button>
+      <button class="tab" data-p="reqs">طلبات أفراد <span class="n" id="nReqs">0</span></button>
       <button class="tab" data-p="drafts">مسودات بانتظار موافقتك <span class="n" id="nDrafts">0</span></button>
       <button class="tab" data-p="wa">محادثات واتساب <span class="n" id="nWa">0</span></button>
       <button class="tab" data-p="log">سجل العمليات</button>
@@ -230,6 +231,9 @@ a{color:var(--blue)}
       </div>
     </section>
 
+    <section class="panel" id="p-reqs"><div id="reqList"></div>
+      <p class="note">منشورات عامة لأفراد يطلبون مكتبًا هندسيًا الآن. افتح المنشور وانسخ الرد المقترح وأرسله بنفسك، ثم اضغط «تم الرد».</p>
+    </section>
     <section class="panel" id="p-drafts"><div id="draftList"></div>
       <p class="note">لا يرسل الفريق أي رسالة بنفسه. راجع المسودة، ثم أرسلها من بريدك أو حسابك، واضغط «تم الإرسال» لتتبعها.</p>
     </section>
@@ -340,7 +344,7 @@ function render(){
   $("#nLeads").textContent=leads.length;$("#nDrafts").textContent=drafts.filter(l=>!isSent(l.id)).length;
   TEAM.forEach(m=>{const a=(s.agents||{})[m.id]||{};setDesk(m.id,a.status==="error"?"error":"idle",a.task||"في انتظار المهام");
     $("#d-"+m.id+" .done").textContent=a.done?`أنجز ${a.done} مهمة`:"";});
-  renderLeads();renderDrafts();renderLog();renderReport();replay();loadWa();
+  renderLeads();renderReqs();renderDrafts();renderLog();renderReport();replay();loadWa();
 }
 
 /* إعادة تمثيل آخر دورة على المكاتب حتى ترى كيف يتسلّم كل موظف مهمته */
@@ -450,6 +454,23 @@ async function toggleSent(id){
   render();showTab("drafts");}
 function alertBox(t){console.warn(t);}
 async function loadMarks(){if(!STATE?.whatsapp_url)return;try{const m=await waApi("/api/marks");const changed=JSON.stringify(m)!==JSON.stringify(MARKS);MARKS=m;if(changed){renderDrafts();renderLeads();}}catch{}}
+function renderReqs(){
+  const list=(STATE.requests||[]).slice().sort((a,b)=>isSent("r"+a.id)-isSent("r"+b.id)||(RIYADH_RE.test(b.city||"")-RIYADH_RE.test(a.city||""))||(new Date(b.found_at)-new Date(a.found_at)));
+  $("#nReqs").textContent=list.filter(r=>!isSent("r"+r.id)).length;
+  if(!list.length){$("#reqList").innerHTML=`<div class="card empty">لا توجد طلبات أفراد بعد. نورة تبحث في كل دورة.</div>`;return;}
+  $("#reqList").innerHTML=list.map(r=>{const done=isSent("r"+r.id);return `<div class="draft" style="${done?"opacity:.55":""}">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>${esc(r.need||r.title)}</b>
+      <span><span class="tag">${esc(r.city)}</span> <span class="tag">${esc(r.site)}</span> <span class="note">${ago(r.found_at)}</span></span></div>
+    <div class="note" style="margin:6px 0">«${esc(r.title)}» — ${esc(r.snippet)}</div>
+    ${r.service?`<div><span class="tag">${esc(r.service)}</span></div>`:""}
+    <h4 style="margin:10px 0 4px">رد مقترح</h4><div style="white-space:pre-wrap;background:#f8fafc;border-radius:10px;padding:10px">${esc(r.reply)}</div>
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      ${safeUrl(r.url)?`<a class="btn" href="${esc(r.url)}" target="_blank" rel="noopener">فتح المنشور</a>`:""}
+      <button class="btn" data-copy="${esc(r.id)}">نسخ الرد</button>
+      <button class="btn" data-done="${esc(r.id)}">${done?"إلغاء «تم الرد»":"تم الرد ✓"}</button></div></div>`;}).join("");
+  document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>{const r=list.find(x=>x.id===b.dataset.copy);navigator.clipboard?.writeText(r.reply);b.textContent="تم النسخ";});
+  document.querySelectorAll("[data-done]").forEach(b=>b.onclick=async()=>{await toggleSent("r"+b.dataset.done);showTab("reqs");});
+}
 function renderDrafts(){
   const list=(STATE.leads||[]).filter(l=>l.draft).sort((a,b)=>isSent(a.id)-isSent(b.id)||(b.score||0)-(a.score||0));
   if(!list.length){$("#draftList").innerHTML=`<div class="card empty">لا توجد مسودات بعد</div>`;return;}
