@@ -242,3 +242,44 @@ INDIVIDUAL_QUERIES = [
     "مطلوب مصمم داخلي فيلا الرياض",
 ]
 INDIVIDUAL_QUERIES_PER_RUN = 4
+
+
+# ---------- تعديلات المساعد (agents/settings.json) ----------
+def _apply_settings():
+    import json as _json
+    import os as _os
+    p = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "settings.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            st = _json.load(f)
+    except (OSError, ValueError):
+        return {}
+    g = globals()
+    removed = set(st.get("removed") or [])
+
+    def merge(base, extra):
+        out = [x for x in base if x not in removed]
+        for x in extra or []:
+            if isinstance(x, str) and x.strip() and x not in out and x not in removed:
+                out.append(x.strip())
+        return out
+
+    COMPANY["services"] = merge(COMPANY["services"], st.get("extra_services"))
+    extra_news = st.get("extra_news_queries") or []
+    g["NEWS_QUERIES_RIYADH"] = merge(NEWS_QUERIES_RIYADH, [q for q in extra_news if "الرياض" in q])
+    g["NEWS_QUERIES_OTHER"] = merge(NEWS_QUERIES_OTHER, [q for q in extra_news if "الرياض" not in q])
+    g["NEWS_QUERIES"] = g["NEWS_QUERIES_RIYADH"] + g["NEWS_QUERIES_OTHER"]
+    extra_t = st.get("extra_tender_queries") or []
+    g["TENDER_QUERIES_RIYADH"] = merge(TENDER_QUERIES_RIYADH, [q for q in extra_t if "الرياض" in q])
+    g["TENDER_QUERIES_OTHER"] = merge(TENDER_QUERIES_OTHER, [q for q in extra_t if "الرياض" not in q])
+    g["TENDER_QUERIES"] = g["TENDER_QUERIES_RIYADH"] + g["TENDER_QUERIES_OTHER"]
+    g["INDIVIDUAL_QUERIES"] = merge(INDIVIDUAL_QUERIES, st.get("extra_individual_queries"))
+    g["AWARD_QUERIES"] = merge(AWARD_QUERIES, st.get("extra_award_queries"))
+    if isinstance(st.get("draft_min_score"), int):
+        g["DRAFT_MIN_SCORE"] = max(0, min(100, st["draft_min_score"]))
+    if isinstance(st.get("riyadh_score_bonus"), int):
+        g["RIYADH_SCORE_BONUS"] = max(0, min(40, st["riyadh_score_bonus"]))
+    return st
+
+
+SETTINGS = _apply_settings()

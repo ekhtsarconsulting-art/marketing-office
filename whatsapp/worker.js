@@ -41,6 +41,8 @@ export default {
         if (url.pathname === "/api/conversations" && req.method === "GET") return json(await listConversations(env), 200, cors);
         if (url.pathname === "/api/report" && req.method === "POST") { const b = await req.json(); await notifyOwnerText(env, `📊 التقرير اليومي ${b.date || ""}\n\n${String(b.text || "").slice(0, 3500)}`); return json({ ok: true }, 200, cors); }
         if (url.pathname === "/api/status" && req.method === "POST") return json(await setStatus(await req.json(), env), 200, cors);
+        if (url.pathname === "/api/assistant" && req.method === "POST") return json(await assistantChat(await req.json(), user, env), 200, cors);
+        if (url.pathname === "/api/assistant/apply" && req.method === "POST") return json(await assistantApply(await req.json(), user, env), 200, cors);
       }
       if (url.pathname === "/") return new Response("موظفة الواتساب تعمل ✅", { headers: { "content-type": "text/plain; charset=utf-8" } });
       return new Response("not found", { status: 404 });
@@ -306,4 +308,127 @@ async function setStatus(b, env) {
   if (["active", "qualified", "handover", "not_interested", "done"].includes(b.status)) c.status = b.status;
   await saveConv(env, c);
   return { ok: true };
+}
+
+
+// ================================================================ مساعد اللوحة
+// يجيب عن أسئلتك حول العملاء والنتائج، ويقترح تعديلات بسيطة (كلمات بحث، خدمات، درجات).
+// لا يُنفَّذ أي تعديل إلا بعد ضغطك «تنفيذ» في اللوحة. التعديلات تُحفظ في agents/settings.json على GitHub.
+const SETTING_LISTS = {
+  extra_services: "خدمة", extra_news_queries: "كلمة بحث أخبار", extra_tender_queries: "كلمة بحث منافسات",
+  extra_individual_queries: "كلمة بحث طلبات الأفراد", extra_award_queries: "كلمة بحث الفائزين بالعقود",
+};
+const ASSIST_RULES = `أنت مساعد ذكي داخل لوحة «مكتب التسويق» لمكتب استشارات هندسية في الرياض. صاحب المكتب يكلمك بالعربية.
+مهامك: الإجابة عن أسئلته اعتمادًا على البيانات المرفقة فقط (لا تخترع عملاء أو أرقامًا)، وشرح ما يفعله الفريق، واقتراح تعديلات بسيطة عند طلبه.
+التعديلات المتاحة فقط (اقترحها في actions ولا تقل إنها نُفذت، لأنها تحتاج ضغطه على «تنفيذ»):
+- {"type":"add","list":"extra_services|extra_news_queries|extra_tender_queries|extra_individual_queries|extra_award_queries","value":"نص"}
+- {"type":"remove","value":"النص كما هو في الإعدادات الحالية"}
+- {"type":"set","key":"draft_min_score|riyadh_score_bonus","value":رقم}
+- {"type":"run_now"} لتشغيل دورة للفريق الآن
+كلمات البحث تكون قصيرة (3-6 كلمات) كما يكتبها الناس في Google، وأضف «الرياض» إذا كانت تخص الرياض.
+إذا طلب شيئًا أكبر من هذه التعديلات (تغيير طريقة عمل الفريق، شاشة جديدة، ربط خدمة) فقل له بوضوح إن هذا يُطلب من Claude في محادثة المشروع.
+لا تعطِ عروض أسعار ولا توقع عقودًا. ردك مختصر وواضح بدون Markdown ثقيل.
+أعد JSON فقط: {"reply":"ردك","actions":[...]}`;
+
+async function llmJSON(env, system, messages) {
+  const tries = [];
+  if (env.OPENROUTER_API_KEY) tries.push(async () => {
+    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST", headers: { authorization: `Bearer ${env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "marketing-office" },
+      body: JSON.stringify({ model: env.KIMI_MODEL || "moonshotai/kimi-k2:free", temperature: 0.3,
+        messages: [{ role: "system", content: system }, ...messages.map(m => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }))] }),
+    });
+    if (!r.ok) throw new Error(`kimi ${r.status}`);
+    return (await r.json()).choices?.[0]?.message?.content || "";
+  });
+  if (env.GEMINI_API_KEY) tries.push(async () => {
+    const body = JSON.stringify({ systemInstruction: { parts: [{ text: system }] },
+      contents: messages.map(m => ({ role: m.role === "user" ? "user" : "model", parts: [{ text: m.text }] })),
+      generationConfig: { temperature: 0.3, responseMimeType: "application/json" } });
+    let model = env.GEMINI_MODEL || (await env.CONV.get("gemini:model")) || "gemini-2.5-flash";
+    const call = m => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body });
+    let r = await call(model);
+    for (let i = 0; i < 2 && [404, 429, 500, 503].includes(r.status); i++) { model = await pickModel(env, model); r = await call(model); }
+    if (!r.ok) throw new Error(`gemini ${r.status}`);
+    const d = await r.json();
+    return d.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+  });
+  let last = "لا يوجد مفتاح ذكاء اصطناعي (OPENROUTER_API_KEY أو GEMINI_API_KEY)";
+  for (const t of tries) {
+    try {
+      const text = await t();
+      const m = text.match(/\{[\s\S]*\}/);
+      return JSON.parse(m ? m[0] : text);
+    } catch (e) { last = String(e.message || e); }
+  }
+  throw new Error(last);
+}
+
+function cleanActions(list) {
+  const out = [];
+  for (const a of Array.isArray(list) ? list : []) {
+    if (a?.type === "add" && SETTING_LISTS[a.list] && typeof a.value === "string" && a.value.trim())
+      out.push({ type: "add", list: a.list, value: a.value.trim().slice(0, 120) });
+    else if (a?.type === "remove" && typeof a.value === "string" && a.value.trim())
+      out.push({ type: "remove", value: a.value.trim().slice(0, 200) });
+    else if (a?.type === "set" && ["draft_min_score", "riyadh_score_bonus"].includes(a.key) && Number.isFinite(+a.value))
+      out.push({ type: "set", key: a.key, value: Math.round(+a.value) });
+    else if (a?.type === "run_now") out.push({ type: "run_now" });
+  }
+  return out.slice(0, 10);
+}
+function describeAction(a) {
+  if (a.type === "add") return `إضافة ${SETTING_LISTS[a.list]}: «${a.value}»`;
+  if (a.type === "remove") return `حذف: «${a.value}»`;
+  if (a.type === "set") return `${a.key === "draft_min_score" ? "أقل درجة لكتابة مسودة" : "علاوة عملاء الرياض"} = ${a.value}`;
+  return "تشغيل دورة للفريق الآن";
+}
+
+async function assistantChat(b, user, env) {
+  const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-12)
+    .map(m => ({ role: m.role === "user" ? "user" : "assistant", text: String(m.text || "").slice(0, 2000) })).filter(m => m.text);
+  if (!msgs.length || msgs.at(-1).role !== "user") return { reply: "اكتب سؤالك أو طلبك.", actions: [] };
+  const ctx = JSON.stringify(b.context || {}).slice(0, 24000);
+  const system = `${ASSIST_RULES}\n\nالمستخدم: ${user}\nالتاريخ: ${new Date().toISOString()}\nبيانات اللوحة الحالية (JSON):\n${ctx}`;
+  const out = await llmJSON(env, system, msgs);
+  const actions = cleanActions(out.actions).map(a => ({ ...a, label: describeAction(a) }));
+  return { reply: String(out.reply || "").slice(0, 4000), actions, can_apply: !!(env.GH_TOKEN && env.GH_REPO) };
+}
+
+async function gh(env, path, init = {}) {
+  const r = await fetch(`https://api.github.com/repos/${env.GH_REPO}${path}`, {
+    ...init, headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "marketing-office-assistant", "content-type": "application/json", ...(init.headers || {}) },
+  });
+  if (!r.ok && r.status !== 204) throw new Error(`GitHub ${r.status}: ${(await r.text()).slice(0, 150)}`);
+  return r.status === 204 ? {} : r.json();
+}
+const b64e = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const b64d = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), c => c.charCodeAt(0)));
+
+async function assistantApply(b, user, env) {
+  if (!env.GH_TOKEN || !env.GH_REPO) throw new Error("أضف GH_TOKEN و GH_REPO في إعدادات Cloudflare لتفعيل التنفيذ");
+  const actions = cleanActions(b.actions);
+  if (!actions.length) return { ok: true, done: [] };
+  const done = [];
+  const edits = actions.filter(a => a.type !== "run_now");
+  if (edits.length) {
+    const path = "/contents/agents/settings.json";
+    const file = await gh(env, path);
+    const st = JSON.parse(b64d(file.content));
+    for (const a of edits) {
+      if (a.type === "add") { st[a.list] = st[a.list] || []; if (!st[a.list].includes(a.value)) st[a.list].push(a.value); st.removed = (st.removed || []).filter(x => x !== a.value); }
+      if (a.type === "remove") { for (const k of Object.keys(SETTING_LISTS)) st[k] = (st[k] || []).filter(x => x !== a.value); st.removed = [...new Set([...(st.removed || []), a.value])]; }
+      if (a.type === "set") st[a.key] = a.value;
+      done.push(describeAction(a));
+    }
+    await gh(env, path, { method: "PUT", body: JSON.stringify({
+      message: `تعديل من مساعد اللوحة (${user}): ${done.join("، ").slice(0, 200)}`,
+      content: b64e(JSON.stringify(st, null, 2) + "\n"), sha: file.sha,
+      committer: { name: "marketing-office-assistant", email: "actions@users.noreply.github.com" } }) });
+  }
+  if (actions.some(a => a.type === "run_now")) {
+    await gh(env, "/actions/workflows/office.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main" }) });
+    done.push("بدأت دورة جديدة للفريق (تظهر نتائجها خلال 5-10 دقائق)");
+  }
+  return { ok: true, done };
 }

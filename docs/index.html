@@ -119,6 +119,19 @@ main{max-width:1280px;margin:0 auto;padding:22px}
 .tab:not(.on) .n{background:var(--bg)}
 .panel{display:none}.panel.on{display:block}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+#aiBtn{position:fixed;left:18px;bottom:18px;z-index:50;background:#0f172a;color:#fff;border:0;border-radius:999px;padding:12px 18px;font-family:inherit;font-size:15px;font-weight:700;box-shadow:0 10px 30px #0f172a55;cursor:pointer}
+#aiBox{position:fixed;left:18px;bottom:76px;z-index:50;width:min(400px,calc(100vw - 36px));height:min(560px,calc(100vh - 110px));background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 50px #0f172a40;display:flex;flex-direction:column;overflow:hidden}
+#aiBox header{padding:12px 14px;background:#0f172a;color:#fff;font-weight:700;display:flex;justify-content:space-between;align-items:center}
+#aiBox header button{background:none;border:0;color:#fff;font-size:18px;cursor:pointer}
+#aiMsgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:#f8fafc}
+.aim{max-width:88%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;line-height:1.6;font-size:14px}
+.aim.u{align-self:flex-start;background:#0f172a;color:#fff;border-bottom-right-radius:4px}
+.aim.a{align-self:flex-end;background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+.aim .acts{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);font-size:13px}
+.aim .acts button{margin-top:6px}
+#aiForm{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line)}
+#aiForm textarea{flex:1;resize:none;height:44px;border:1px solid var(--line);border-radius:10px;padding:8px;font-family:inherit;font-size:14px}
+#aiForm button{border:0;background:var(--green);color:#fff;border-radius:10px;padding:0 14px;font-family:inherit;font-weight:700;cursor:pointer}
 .regions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .rg{border:1px solid var(--line);background:#fff;border-radius:12px;padding:9px 14px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer}
 .rg b{display:inline-block;min-width:22px;margin-inline-start:6px;padding:1px 7px;border-radius:9px;background:#eef2f7;font-size:12px}
@@ -245,6 +258,12 @@ a{color:var(--blue)}
   </main>
 </div>
 
+<button id="aiBtn" hidden>🤖 المساعد</button>
+<div id="aiBox" hidden>
+  <header><span>🤖 مساعد المكتب</span><button id="aiClose" type="button" aria-label="إغلاق">✕</button></header>
+  <div id="aiMsgs"></div>
+  <form id="aiForm"><textarea id="aiIn" placeholder="اسأل عن العملاء أو اطلب تعديلًا… مثال: أضف بحثًا عن مشاريع المستودعات في الرياض"></textarea><button>إرسال</button></form>
+</div>
 <script>
 const TEAM=[
  {id:"bdm",name:"خالد",title:"مدير تطوير الأعمال",en:"Business Development Manager",f:0,shirt:"#ffffff",tie:"#1d4ed8",hair:"#2b1d14",chair:"#1d4ed8",suit:"#1f2a44",
@@ -572,6 +591,7 @@ async function unlock(user,pw,remember){
   $("#lockErr").textContent="";
   if(remember)localStorage.setItem("login",JSON.stringify({u:USER,p:PW}));
   $("#whoami").textContent=USER;
+  aiInit();
   $("#lock").hidden=true;$("#app").hidden=false;
   loadMarks();setInterval(loadMarks,60*1000);
   if(!O3)init3D();
@@ -583,6 +603,52 @@ Object.entries(TYPES).forEach(([k,v])=>$("#fType").insertAdjacentHTML("beforeend
 ["#q","#fType","#fMin"].forEach(s=>$(s).addEventListener("input",renderLeads));
 document.querySelectorAll("#regions .rg").forEach(b=>b.onclick=()=>{REGION=b.dataset.r;document.querySelectorAll("#regions .rg").forEach(x=>x.classList.toggle("on",x===b));openRow=null;renderLeads();});
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>showTab(t.dataset.p));
+/* ---------------- مساعد اللوحة ---------------- */
+let AI=JSON.parse(sessionStorage.getItem("ai")||"[]");
+const aiSave=()=>sessionStorage.setItem("ai",JSON.stringify(AI.slice(-30)));
+function aiContext(){
+  const s=STATE||{},leads=s.leads||[];
+  const reg=l=>({riyadh:"الرياض",other:"خارج الرياض"})[regionOf(l)]||"غير محدد";
+  return {
+    summary:{leads:leads.length,hot:leads.filter(l=>(l.score||0)>=60).length,drafts:leads.filter(l=>l.draft).length,
+      riyadh:leads.filter(l=>regionOf(l)==="riyadh").length,requests:(s.requests||[]).length,run_count:s.run_count,last_run:s.last_run?.at,next_run:s.next_run_at},
+    leads:leads.slice().sort((a,b)=>(b.score??-1)-(a.score??-1)).slice(0,40).map(l=>({name:l.name,type:TYPES[l.type],project:l.project,city:l.city,hq:l.hq_city||"",region:reg(l),
+      score:l.score,stage:STAGES[stageOf(l)]||"",phone:l.contact?.phone||"",email:l.contact?.email||"",website:l.website||"",source:l.source_title||""})),
+    individual_requests:(s.requests||[]).slice(-15).map(r=>({need:r.need,city:r.city,site:r.site})),
+    recent_log:(s.activity||[]).slice(-30).map(a=>`${a.agent}: ${a.text}`.slice(0,160)),
+    settings:s.settings_view||{},
+    report:(s.reports||[]).at(-1)?.text||"",
+  };
+}
+function aiRender(){
+  const box=$("#aiMsgs");
+  if(!AI.length)box.innerHTML=`<div class="aim a">أهلًا ${esc(USER||"")} 👋 أنا مساعد المكتب. اسألني عن العملاء والنتائج، أو اطلب تعديلًا بسيطًا مثل إضافة كلمة بحث أو خدمة. التعديلات الكبيرة اطلبها من Claude في محادثة المشروع.</div>`;
+  else box.innerHTML=AI.map((m,i)=>`<div class="aim ${m.role==="user"?"u":"a"}">${esc(m.text)}${m.actions?.length?`<div class="acts"><b>تعديلات مقترحة:</b>${m.actions.map(a=>`<div>• ${esc(a.label)}</div>`).join("")}${m.applied?`<div style="color:var(--green);margin-top:6px">✓ ${esc(m.applied)}</div>`:m.can_apply?`<button class="btn primary" type="button" data-apply="${i}">تنفيذ</button>`:`<div class="note">التنفيذ غير مفعّل بعد (يحتاج GH_TOKEN في Cloudflare).</div>`}</div>`:""}</div>`).join("");
+  box.scrollTop=box.scrollHeight;
+  box.querySelectorAll("[data-apply]").forEach(b=>b.onclick=async()=>{const m=AI[+b.dataset.apply];b.disabled=true;b.textContent="جارٍ التنفيذ…";
+    try{const r=await waApi("/api/assistant/apply",{actions:m.actions});m.applied=r.done.join(" · ")+" (يُطبق من الدورة القادمة)";}
+    catch(e){b.disabled=false;b.textContent="تنفيذ";AI.push({role:"assistant",text:"تعذر التنفيذ: "+e.message});}
+    aiSave();aiRender();});
+}
+async function aiSend(text){
+  AI.push({role:"user",text});aiSave();aiRender();
+  const box=$("#aiMsgs");box.insertAdjacentHTML("beforeend",`<div class="aim a">…يكتب</div>`);box.scrollTop=box.scrollHeight;
+  try{const r=await waApi("/api/assistant",{messages:AI.map(m=>({role:m.role,text:m.text})),context:aiContext()});
+    AI.push({role:"assistant",text:r.reply||"—",actions:r.actions||[],can_apply:r.can_apply});}
+  catch(e){AI.push({role:"assistant",text:"تعذر الوصول للمساعد: "+e.message});}
+  aiSave();aiRender();
+}
+let aiReady=false;
+function aiInit(){
+  if(aiReady)return;aiReady=true;
+  $("#aiBtn").hidden=false;
+  $("#aiBtn").onclick=()=>{const b=$("#aiBox");b.hidden=!b.hidden;if(!b.hidden){aiRender();$("#aiIn").focus();}};
+  $("#aiClose").onclick=()=>{$("#aiBox").hidden=true;};
+  $("#aiForm").onsubmit=e=>{e.preventDefault();const t=$("#aiIn").value.trim();if(!t)return;$("#aiIn").value="";
+    if(!STATE?.whatsapp_url){AI.push({role:"user",text:t},{role:"assistant",text:"المساعد غير مفعّل بعد: يحتاج ربط Cloudflare (نفس خطوات موظفة الواتساب). اطلب من Claude في محادثة المشروع أن يرشدك للإعداد."});aiSave();aiRender();return;}
+    aiSend(t);};
+  $("#aiIn").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("#aiForm").requestSubmit();}};
+}
 buildOffice();
 $("#lockForm").onsubmit=e=>{e.preventDefault();unlock($("#user").value,$("#pw").value,$("#remember").checked);};
 $("#logout").onclick=()=>{localStorage.removeItem("login");localStorage.removeItem("pw");location.reload();};

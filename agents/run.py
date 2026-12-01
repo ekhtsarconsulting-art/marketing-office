@@ -750,6 +750,12 @@ def run():
     finally:
         state["last_run"] = {"at": iso(), "gemini_calls": gemini.CALLS}
         state["whatsapp_url"] = os.environ.get("WHATSAPP_WORKER_URL", "").rstrip("/")
+        state["settings_view"] = {  # يراها المساعد في اللوحة ليعرف الإعدادات الحالية
+            "services": config.COMPANY["services"], "news_queries": config.NEWS_QUERIES,
+            "tender_queries": config.TENDER_QUERIES, "award_queries": getattr(config, "AWARD_QUERIES", []),
+            "individual_queries": getattr(config, "INDIVIDUAL_QUERIES", []), "draft_min_score": config.DRAFT_MIN_SCORE,
+            "riyadh_score_bonus": getattr(config, "RIYADH_SCORE_BONUS", 15), "trusted_sources": getattr(config, "TRUSTED_NEWS_DOMAINS", []),
+        }
         state["next_run_at"] = iso(now() + timedelta(hours=RUN_INTERVAL_HOURS))
         store.save(state, users)
         print(f"تم. طلبات Gemini في هذه الدورة: {gemini.CALLS}")

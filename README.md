@@ -134,3 +134,12 @@ DASHBOARD_USERS="majed:test" python agents/run.py --demo   # بيانات تجر
 cd docs && python -m http.server 8000                  # افتح localhost:8000
 ```
 احذف `docs/data.enc.json` التجريبي قبل الرفع، لأنه مشفّر بكلمة مرور مختلفة.
+
+
+## 🤖 مساعد اللوحة (اختياري، مجاني)
+زر «المساعد» أسفل اللوحة: تسأله عن العملاء والنتائج، ويقترح تعديلات بسيطة (إضافة/حذف كلمات بحث أو خدمات، تغيير أقل درجة للمسودات، تشغيل دورة الآن). لا يُنفذ أي تعديل إلا بعد ضغطك «تنفيذ».
+يعمل عبر نفس Cloudflare Worker الخاص بالواتساب، ويحتاج فيه هذه الأسرار:
+- `DASHBOARD_USERS` (نفس قيمة GitHub)
+- `OPENROUTER_API_KEY` (Kimi) أو `GEMINI_API_KEY`
+- للتنفيذ: `GH_REPO` = `اسم_حسابك/marketing-office`، و`GH_TOKEN` = مفتاح GitHub دقيق الصلاحيات (Fine-grained) لهذا المستودع فقط بصلاحيتي Contents: Read and write و Actions: Read and write.
+التعديلات تُحفظ في `agents/settings.json` وتُطبق من الدورة التالية. وأضف رابط الـ Worker في GitHub كسر باسم `WHATSAPP_WORKER_URL`.

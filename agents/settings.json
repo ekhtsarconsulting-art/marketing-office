@@ -1,0 +1,11 @@
+{
+  "_note": "تعديلات يضيفها المساعد من لوحة التحكم. تُدمج تلقائيًا مع config.py",
+  "extra_services": [],
+  "extra_news_queries": [],
+  "extra_tender_queries": [],
+  "extra_individual_queries": [],
+  "extra_award_queries": [],
+  "removed": [],
+  "draft_min_score": null,
+  "riyadh_score_bonus": null
+}
