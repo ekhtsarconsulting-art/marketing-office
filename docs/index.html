@@ -623,8 +623,9 @@ function aiContext(){
 function aiRender(){
   const box=$("#aiMsgs");
   if(!AI.length)box.innerHTML=`<div class="aim a">أهلًا ${esc(USER||"")} 👋 أنا مساعد المكتب. اسألني عن العملاء والنتائج، أو اطلب تعديلًا بسيطًا مثل إضافة كلمة بحث أو خدمة. التعديلات الكبيرة اطلبها من Claude في محادثة المشروع.</div>`;
-  else box.innerHTML=AI.map((m,i)=>`<div class="aim ${m.role==="user"?"u":"a"}">${esc(m.text)}${m.actions?.length?`<div class="acts"><b>تعديلات مقترحة:</b>${m.actions.map(a=>`<div>• ${esc(a.label)}</div>`).join("")}${m.applied?`<div style="color:var(--green);margin-top:6px">✓ ${esc(m.applied)}</div>`:m.can_apply?`<button class="btn primary" type="button" data-apply="${i}">تنفيذ</button>`:`<div class="note">التنفيذ غير مفعّل بعد (يحتاج GH_TOKEN في Cloudflare).</div>`}</div>`:""}</div>`).join("");
+  else box.innerHTML=AI.map((m,i)=>`<div class="aim ${m.role==="user"?"u":"a"}">${esc(m.text)}${m.actions?.length?`<div class="acts"><b>تعديلات مقترحة:</b>${m.actions.map(a=>`<div>• ${esc(a.label)}</div>`).join("")}${m.applied?`<div style="color:var(--green);margin-top:6px">✓ ${esc(m.applied)}</div>`:m.can_apply?`<button class="btn primary" type="button" data-apply="${i}">تنفيذ</button>`:`<div class="note">التنفيذ غير مفعّل بعد (يحتاج GH_TOKEN في Cloudflare).</div>`}</div>`:""}${m.fix?`<div class="acts"><button class="btn primary" type="button" data-copylogin>نسخ سطر دخولي</button></div>`:""}</div>`).join("");
   box.scrollTop=box.scrollHeight;
+  box.querySelectorAll("[data-copylogin]").forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(`${USER}:${PW}`);b.textContent="تم النسخ ✓ الصقه في Cloudflare";}catch{b.textContent="تعذر النسخ";}});
   box.querySelectorAll("[data-apply]").forEach(b=>b.onclick=async()=>{const m=AI[+b.dataset.apply];b.disabled=true;b.textContent="جارٍ التنفيذ…";
     try{const r=await waApi("/api/assistant/apply",{actions:m.actions});m.applied=r.done.join(" · ")+" (يُطبق من الدورة القادمة)";}
     catch(e){b.disabled=false;b.textContent="تنفيذ";AI.push({role:"assistant",text:"تعذر التنفيذ: "+e.message});}
@@ -635,7 +636,7 @@ async function aiSend(text){
   const box=$("#aiMsgs");box.insertAdjacentHTML("beforeend",`<div class="aim a">…يكتب</div>`);box.scrollTop=box.scrollHeight;
   try{const r=await waApi("/api/assistant",{messages:AI.map(m=>({role:m.role,text:m.text})),context:aiContext()});
     AI.push({role:"assistant",text:r.reply||"—",actions:r.actions||[],can_apply:r.can_apply});}
-  catch(e){AI.push({role:"assistant",text:"تعذر الوصول للمساعد: "+e.message});}
+  catch(e){AI.push(e.message==="unauthorized"?{role:"assistant",fix:1,text:"المساعد يرفض بيانات دخولك لأن قيمة DASHBOARD_USERS في Cloudflare لا تطابق اسمك وكلمة مرورك في اللوحة. اضغط الزر بالأسفل لنسخ سطر دخولك، ثم الصقه في Cloudflare مكان قيمة DASHBOARD_USERS (زر القلم ✎) واضغط Deploy."}:{role:"assistant",text:"تعذر الوصول للمساعد: "+e.message});}
   aiSave();aiRender();
 }
 let aiReady=false;
