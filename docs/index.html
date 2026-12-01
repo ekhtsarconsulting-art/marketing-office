@@ -224,7 +224,7 @@ a{color:var(--blue)}
           <select id="fMin"><option value="0">كل الدرجات</option><option value="60" selected>60+ (قوية)</option><option value="80">80+ (ساخنة)</option></select>
         </div>
         <table>
-          <thead><tr><th>الدرجة</th><th>الجهة</th><th class="hide-sm">الفئة</th><th>المشروع</th><th class="hide-sm">المدينة</th><th class="hide-sm">المرحلة</th></tr></thead>
+          <thead><tr><th>الدرجة</th><th>الجهة</th><th class="hide-sm">الفئة</th><th>المشروع</th><th class="hide-sm">مدينة المشروع</th><th class="hide-sm">المرحلة</th></tr></thead>
           <tbody id="leadRows"></tbody>
         </table>
         <p class="note">اضغط على أي صف لعرض أصحاب القرار ومصادر المعلومة.</p>
@@ -395,7 +395,7 @@ function scoreColor(v){return v>=80?"var(--green)":v>=60?"var(--blue)":v>=40?"va
 function stageOf(l){return isSent(l.id)?"sent":l.stage;}
 let openRow=null;
 const RIYADH_RE=/الرياض|الدرعية|الخرج|القدية|المزاحمية|ضرما|الدوادمي|riyadh/i;
-const regionOf=l=>{const c=(l.city||"").trim();if(!c||c==="غير محدد")return "unknown";return RIYADH_RE.test(c)?"riyadh":"other";};
+const regionOf=l=>{let c=(l.city||"").trim();if((!c||c==="غير محدد")&&l.hq_city)c=l.hq_city;if(!c||c==="غير محدد")return "unknown";return RIYADH_RE.test(c)?"riyadh":"other";};
 let REGION="riyadh";
 function renderLeads(){
   const q=$("#q").value.trim(),t=$("#fType").value,min=+$("#fMin").value;
@@ -410,7 +410,7 @@ function renderLeads(){
     <td><span class="score" style="background:${scoreColor(l.score??0)}">${l.score??"—"}</span></td>
     <td><b>${esc(l.name)}</b><div class="note" style="margin:2px 0 0">${esc(l.signal)}</div></td>
     <td class="hide-sm"><span class="tag">${TYPES[l.type]||"—"}</span></td>
-    <td>${esc(l.project)}</td><td class="hide-sm">${esc(l.city)}</td>
+    <td>${esc(l.project)}</td><td class="hide-sm">${esc(l.city)}${l.hq_city&&l.hq_city!==l.city?`<div class="note" style="margin:2px 0 0">المقر: ${esc(l.hq_city)}</div>`:""}</td>
     <td class="hide-sm stage">${STAGES[stageOf(l)]||""}</td></tr>
    ${openRow===l.id?detailRow(l):""}`).join("");
   document.querySelectorAll("tr.row").forEach(r=>r.onclick=()=>{openRow=openRow===r.dataset.id?null:r.dataset.id;renderLeads();});

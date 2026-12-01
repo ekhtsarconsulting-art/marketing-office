@@ -66,6 +66,23 @@ def is_riyadh(city):
     return bool(_tokens(city) & RIYADH_WORDS)
 
 
+def verified_city(city, evidence):
+    """نقبل المدينة فقط إذا كانت مكتوبة فعلًا في نص المصدر، وإلا «غير محدد» (لا تخمين)."""
+    c = (city or "").strip()
+    if not c or c == "غير محدد":
+        return "غير محدد"
+    ct = {w for w in _tokens(c) if len(w) > 2}
+    return c if ct and (ct & _tokens(evidence)) else "غير محدد"
+
+
+def lead_evidence(r):
+    """النص الذي نتحقق منه: عنوان الخبر للأخبار، ووصف النتيجة للبحث المباشر."""
+    st = r.get("source_title") or ""
+    if st and st != "بحث مباشر":
+        return st
+    return " ".join(str(r.get(k) or "") for k in ("project", "signal"))
+
+
 def in_saudi(row):
     """يقرر هل الجهة داخل السعودية. لا يخمّن: إن لم تُذكر الدولة نعتمد على المدينة والنص."""
     country, city = _tokens(row.get("country")), _tokens(row.get("city"))
@@ -417,7 +434,8 @@ def crm_coordinator(o, rows):
             "name": name,
             "type": r.get("type") if r.get("type") in TYPES else "other",
             "project": r.get("project", ""),
-            "city": (r.get("city") or "").strip() or "غير محدد",
+            "city": verified_city(r.get("city"), lead_evidence(r)),
+            "hq_city": "",
             "country": "السعودية",
             "signal": r.get("signal", ""),
             "services": r.get("services", []),
@@ -506,6 +524,10 @@ def sales_intel_researcher(o):
         l["website"] = l.get("website") or c["website"]
         l["contact"] = {**c, "email": old.get("email") or c["email"], "phone": old.get("phone") or c["phone"]}
         l["contacts_done"] = True
+        if c.get("hq_city"):
+            l["hq_city"] = c["hq_city"]
+            if l.get("city") in (None, "", "غير محدد"):
+                l["city"] = c["hq_city"]
         l["updated_at"] = iso()
         got = [x for x in (l["contact"]["phone"] and "هاتف", l["contact"]["email"] and "بريد", l["website"] and "موقع") if x]
         if got:
@@ -705,6 +727,15 @@ def run():
     state["leads"] = [l for l in state["leads"] if in_saudi(l)]
     if len(state["leads"]) < before:
         o.log("crm", f"حذفت {before - len(state['leads'])} عميلًا من خارج المملكة", "info")
+    fixed = 0
+    for l in state["leads"]:  # مراجعة المدن القديمة: لا نبقي مدينة غير مذكورة في المصدر
+        if not l.get("city_checked"):
+            v = verified_city(l.get("city"), lead_evidence(l))
+            if v != (l.get("city") or "غير محدد"):
+                l["city"], fixed = v, fixed + 1
+            l["city_checked"] = True
+    if fixed:
+        o.log("crm", f"صححت مدينة {fixed} عميلًا لم تكن مدينتهم مذكورة في المصدر (صارت «غير محدد» حتى نتأكد من مقرهم)")
     try:
         bd_manager(o, "start")
         news = research_analyst(o) + tender_analyst(o)

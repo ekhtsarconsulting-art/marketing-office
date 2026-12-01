@@ -69,6 +69,43 @@ def _norm_phone(p):
     return d
 
 
+CITIES = ("الرياض", "جدة", "مكة المكرمة", "المدينة المنورة", "الدمام", "الخبر", "الظهران", "الأحساء", "الجبيل", "القطيف",
+          "الطائف", "أبها", "خميس مشيط", "جازان", "نجران", "تبوك", "حائل", "بريدة", "عنيزة", "ينبع", "الخرج", "الدرعية")
+CITY_EN = {"riyadh": "الرياض", "jeddah": "جدة", "makkah": "مكة المكرمة", "mecca": "مكة المكرمة", "madinah": "المدينة المنورة",
+           "dammam": "الدمام", "khobar": "الخبر", "dhahran": "الظهران", "ahsa": "الأحساء", "jubail": "الجبيل", "taif": "الطائف",
+           "abha": "أبها", "jazan": "جازان", "tabuk": "تبوك", "hail": "حائل", "buraidah": "بريدة", "yanbu": "ينبع"}
+
+
+def hq_city(text):
+    """مدينة المقر من صفحة التواصل: المدينة الأكثر ذكرًا قرب كلمات العنوان، أو الأكثر ذكرًا عمومًا."""
+    t = text or ""
+    names = list(CITIES) + list(CITY_EN)
+
+    def first_city(zone):
+        low = zone.lower()
+        hits = [(low.find(n.lower()), n) for n in names if n.lower() in low]
+        if not hits:
+            return ""
+        n = min(hits)[1]
+        return CITY_EN.get(n, n)
+
+    # 1) أول مدينة بعد كلمة «العنوان/المقر» (المقر الرئيسي يُكتب عادة أولًا)
+    for m in re.finditer(r"(?:العنوان|عنوان|المقر الرئيسي|المقر|مقر الشركة|Head Office|Headquarters|Address)[^\n]{0,120}", t, re.I):
+        c = first_city(m.group(0))
+        if c:
+            return c
+    # 2) المدينة الأكثر ذكرًا في الصفحة
+    counts = {}
+    low = t.lower()
+    for n in names:
+        k = CITY_EN.get(n, n)
+        counts[k] = counts.get(k, 0) + low.count(n.lower())
+    best = max(counts.items(), key=lambda kv: kv[1]) if counts else ("", 0)
+    if best[1]:
+        return best[0]
+    return ""
+
+
 def scrape(website):
     """يقرأ الصفحة الرئيسية وصفحات التواصل ويعيد ما وجده فعلًا."""
     out = {"emails": [], "phones": [], "map": "", "social": {}}
@@ -114,6 +151,7 @@ def scrape(website):
         s = re.search(pat, blob)
         if s:
             social[key] = "https://" + s.group(0)
+    out["hq_city"] = hq_city(re.sub(r"<[^>]+>", " ", texts[-1] if len(texts) > 1 else blob))
     out.update(emails=emails[:4], phones=phones[:4], map=html.unescape(m.group(1)) if m else "", social=social)
     return out
 
@@ -131,4 +169,5 @@ def enrich(lead):
         "map": info["map"] or maps_link(lead.get("name", ""), lead.get("city", "")),
         "map_is_search": not info["map"],
         "social": info["social"],
+        "hq_city": info.get("hq_city", ""),
     }
