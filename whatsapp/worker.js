@@ -74,7 +74,7 @@ function safeEqual(a, b) {
 function authorized(req, env) {
   const pw = req.headers.get("x-dashboard-password") || "";
   let name = ""; try { name = decodeURIComponent(req.headers.get("x-dashboard-user") || "").trim().toLowerCase(); } catch { /* */ }
-  for (const line of (env.DASHBOARD_USERS || "").split(/\r?\n/)) {
+  for (const line of (env.DASHBOARD_USERS || "").split(/\r?\n|;/)) {
     const i = line.indexOf(":"); if (i < 1) continue;
     const u = line.slice(0, i).trim(), p = line.slice(i + 1).trim();
     if (u.toLowerCase() === name && safeEqual(pw, p)) return u;
