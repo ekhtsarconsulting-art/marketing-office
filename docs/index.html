@@ -119,6 +119,10 @@ main{max-width:1280px;margin:0 auto;padding:22px}
 .tab:not(.on) .n{background:var(--bg)}
 .panel{display:none}.panel.on{display:block}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.regions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.rg{border:1px solid var(--line);background:#fff;border-radius:12px;padding:9px 14px;font-family:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.rg b{display:inline-block;min-width:22px;margin-inline-start:6px;padding:1px 7px;border-radius:9px;background:#eef2f7;font-size:12px}
+.rg.on{background:#0f172a;color:#fff;border-color:#0f172a}.rg.on b{background:#ffffff26}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .filters input,.filters select{padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-family:inherit;font-size:14px;background:#fff}
 .filters input{flex:1;min-width:180px}
@@ -207,6 +211,12 @@ a{color:var(--blue)}
 
     <section class="panel on" id="p-leads">
       <div class="card">
+        <div class="regions" id="regions">
+          <button class="rg on" data-r="riyadh">📍 الرياض <b id="nRiyadh">0</b></button>
+          <button class="rg" data-r="other">🇸🇦 خارج الرياض <b id="nOther">0</b></button>
+          <button class="rg" data-r="unknown">❔ مدينة غير محددة <b id="nUnknown">0</b></button>
+          <button class="rg" data-r="">الكل <b id="nAll">0</b></button>
+        </div>
         <div class="filters">
           <input id="q" placeholder="ابحث باسم الجهة أو المشروع أو المدينة">
           <select id="fType"><option value="">كل الفئات</option></select>
@@ -380,9 +390,15 @@ function showInfo(id){
 function scoreColor(v){return v>=80?"var(--green)":v>=60?"var(--blue)":v>=40?"var(--amber)":"#9aa3b2";}
 function stageOf(l){return isSent(l.id)?"sent":l.stage;}
 let openRow=null;
+const RIYADH_RE=/الرياض|الدرعية|الخرج|القدية|المزاحمية|ضرما|الدوادمي|riyadh/i;
+const regionOf=l=>{const c=(l.city||"").trim();if(!c||c==="غير محدد")return "unknown";return RIYADH_RE.test(c)?"riyadh":"other";};
+let REGION="riyadh";
 function renderLeads(){
   const q=$("#q").value.trim(),t=$("#fType").value,min=+$("#fMin").value;
-  const rows=(STATE.leads||[]).filter(l=>(!t||l.type===t)&&(l.score??0)>=min&&(!q||[l.name,l.project,l.city].join(" ").includes(q)))
+  const base=(STATE.leads||[]).filter(l=>(!t||l.type===t)&&(l.score??0)>=min&&(!q||[l.name,l.project,l.city].join(" ").includes(q)));
+  const cnt={riyadh:0,other:0,unknown:0};base.forEach(l=>cnt[regionOf(l)]++);
+  $("#nRiyadh").textContent=cnt.riyadh;$("#nOther").textContent=cnt.other;$("#nUnknown").textContent=cnt.unknown;$("#nAll").textContent=base.length;
+  const rows=base.filter(l=>!REGION||regionOf(l)===REGION)
     .sort((a,b)=>(b.score??-1)-(a.score??-1));
   if(!rows.length){$("#leadRows").innerHTML=`<tr><td colspan="6" class="empty">لا يوجد عملاء بهذه الشروط بعد</td></tr>`;return;}
   $("#leadRows").innerHTML=rows.map(l=>`
@@ -544,6 +560,7 @@ async function unlock(user,pw,remember){
 }
 Object.entries(TYPES).forEach(([k,v])=>$("#fType").insertAdjacentHTML("beforeend",`<option value="${k}">${v}</option>`));
 ["#q","#fType","#fMin"].forEach(s=>$(s).addEventListener("input",renderLeads));
+document.querySelectorAll("#regions .rg").forEach(b=>b.onclick=()=>{REGION=b.dataset.r;document.querySelectorAll("#regions .rg").forEach(x=>x.classList.toggle("on",x===b));openRow=null;renderLeads();});
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>showTab(t.dataset.p));
 buildOffice();
 $("#lockForm").onsubmit=e=>{e.preventDefault();unlock($("#user").value,$("#pw").value,$("#remember").checked);};
