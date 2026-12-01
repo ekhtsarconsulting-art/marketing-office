@@ -333,12 +333,19 @@ const ASSIST_RULES = `أنت مساعد ذكي داخل لوحة «مكتب ال
 async function llmJSON(env, system, messages) {
   const tries = [];
   if (env.OPENROUTER_API_KEY) tries.push(async () => {
-    const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const call = model => fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST", headers: { authorization: `Bearer ${env.OPENROUTER_API_KEY}`, "content-type": "application/json", "x-title": "marketing-office" },
-      body: JSON.stringify({ model: env.KIMI_MODEL || "moonshotai/kimi-k2:free", temperature: 0.3,
+      body: JSON.stringify({ model, temperature: 0.3,
         messages: [{ role: "system", content: system }, ...messages.map(m => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }))] }),
     });
-    if (!r.ok) throw new Error(`kimi ${r.status}`);
+    let model = env.KIMI_MODEL || (await env.CONV.get("or:model")) || "moonshotai/kimi-k2:free";
+    let r = await call(model);
+    // الموديل غير متاح مجانًا الآن (404/400/429): نختار تلقائيًا أفضل موديل مجاني متاح ونحفظه
+    for (const m of r.ok ? [] : await freeModels(env, model)) {
+      r = await call(m);
+      if (r.ok) { await env.CONV.put("or:model", m); break; }
+    }
+    if (!r.ok) throw new Error(`kimi ${r.status}: ${(await r.text()).slice(0, 120)}`);
     return (await r.json()).choices?.[0]?.message?.content || "";
   });
   if (env.GEMINI_API_KEY) tries.push(async () => {
@@ -362,6 +369,15 @@ async function llmJSON(env, system, messages) {
     } catch (e) { last = String(e.message || e); }
   }
   throw new Error(last);
+}
+
+async function freeModels(env, exclude) {
+  try {
+    const d = await (await fetch("https://openrouter.ai/api/v1/models")).json();
+    const free = (d.data || []).map(m => m.id).filter(id => id.endsWith(":free") && id !== exclude);
+    const score = id => (/kimi|moonshot/i.test(id) ? 0 : /deepseek|qwen|llama-3\.3|gemini|mistral/i.test(id) ? 1 : 2);
+    return free.sort((a, b) => score(a) - score(b)).slice(0, 4);
+  } catch { return []; }
 }
 
 function cleanActions(list) {
