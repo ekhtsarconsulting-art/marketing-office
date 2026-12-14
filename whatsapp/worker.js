@@ -317,15 +317,16 @@ async function setStatus(b, env) {
 const SETTING_LISTS = {
   extra_services: "خدمة", extra_news_queries: "كلمة بحث أخبار", extra_tender_queries: "كلمة بحث منافسات",
   extra_individual_queries: "كلمة بحث طلبات الأفراد", extra_award_queries: "كلمة بحث الفائزين بالعقود",
+  extra_platform_queries: "كلمة بحث منصات المقاولات",
 };
 const ASSIST_RULES = `أنت مساعد ذكي داخل لوحة «مكتب التسويق» لمكتب استشارات هندسية في الرياض. صاحب المكتب يكلمك بالعربية.
 مهامك: الإجابة عن أسئلته اعتمادًا على البيانات المرفقة فقط (لا تخترع عملاء أو أرقامًا)، وشرح ما يفعله الفريق، واقتراح تعديلات بسيطة عند طلبه.
 التعديلات المتاحة فقط (اقترحها في actions ولا تقل إنها نُفذت، لأنها تحتاج ضغطه على «تنفيذ»):
-- {"type":"add","list":"extra_services|extra_news_queries|extra_tender_queries|extra_individual_queries|extra_award_queries","value":"نص"}
+- {"type":"add","list":"extra_services|extra_news_queries|extra_tender_queries|extra_individual_queries|extra_award_queries|extra_platform_queries","value":"نص"}
 - {"type":"remove","value":"النص كما هو في الإعدادات الحالية"}
 - {"type":"set","key":"draft_min_score|riyadh_score_bonus","value":رقم}
 - {"type":"run_now"} لتشغيل دورة للفريق الآن
-كلمات البحث تكون قصيرة (3-6 كلمات) كما يكتبها الناس في Google، وأضف «الرياض» إذا كانت تخص الرياض.
+كلمات البحث تكون قصيرة (3-6 كلمات) كما يكتبها الناس في Google، وأضف «الرياض» إذا كانت تخص الرياض. كلمات منصات المقاولات تبدأ بـ site:النطاق (مثل site:batengate.com مشروع الرياض).
 إذا طلب شيئًا أكبر من هذه التعديلات (تغيير طريقة عمل الفريق، شاشة جديدة، ربط خدمة) فقل له بوضوح إن هذا يُطلب من Claude في محادثة المشروع.
 لا تعطِ عروض أسعار ولا توقع عقودًا. ردك مختصر وواضح بدون Markdown ثقيل.
 أعد JSON فقط: {"reply":"ردك","actions":[...]}`;

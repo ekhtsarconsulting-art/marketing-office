@@ -5,6 +5,7 @@
   "extra_tender_queries": [],
   "extra_individual_queries": [],
   "extra_award_queries": [],
+  "extra_platform_queries": [],
   "removed": [],
   "draft_min_score": null,
   "riyadh_score_bonus": null

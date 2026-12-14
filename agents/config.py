@@ -244,6 +244,51 @@ INDIVIDUAL_QUERIES = [
 INDIVIDUAL_QUERIES_PER_RUN = 4
 
 
+# ---------- منصات المقاولات (المصدر الأول للبحث) ----------
+# يبحث فهد في الصفحات العامة لهذه المنصات عن: طلبات مشاريع تحتاج مقاولًا أو مكتبًا هندسيًا،
+# ومقاولين نشطين يعلنون عن أعمالهم (عملاء لخدمات المخططات التنفيذية والإشراف وحصر الكميات).
+# البحث مجاني (DuckDuckGo) ولا نسجّل دخولًا في أي منصة. ما يحتاج حسابًا نتابعه يدويًا.
+CONTRACTING_PLATFORMS = [
+    {"name": "مقاول (الهيئة السعودية للمقاولين)", "domain": "muqawil.org", "kind": "رسمية: دليل المقاولين المصنفين وتحالفات المقاولين"},
+    {"name": "باطن", "domain": "batengate.com", "kind": "سوق مقاولات الباطن والتوريد: طلبات عروض أسعار من أصحاب المشاريع"},
+    {"name": "مرجان", "domain": "mourjan.com", "kind": "إعلانات مبوبة: قسم المقاولات والهندسة في مدن السعودية"},
+    {"name": "مركز المقاول", "domain": "contractor.sa", "kind": "أصحاب مشاريع ينشرون مشاريعهم ويستقبلون عروض مقاولين ومكاتب هندسية"},
+    {"name": "بوابة مقاولات الباطن", "domain": "muqawalatgate.com", "kind": "طلبات مشاريع مقاولات وعروض أسعار"},
+    {"name": "كيانيكس", "domain": "kayanex.sa", "kind": "طلب واحد وعروض من شركاء البناء"},
+    {"name": "مقاولين", "domain": "moqawleen.net", "kind": "دليل وطلبات مقاولين"},
+    {"name": "مناقصات", "domain": "monaqsat.com", "kind": "تجميع المناقصات الحكومية والخاصة"},
+    {"name": "بروتندرز", "domain": "protenders.com", "kind": "قاعدة مشاريع الخليج: المالك والمقاول والاستشاري لكل مشروع"},
+    {"name": "فرص (وزارة البلديات)", "domain": "furas.momah.gov.sa", "kind": "رسمية: فرص استثمارية بلدية، والمستثمر الفائز يحتاج تصميمًا ورخصًا"},
+    {"name": "حراج", "domain": "haraj.com.sa", "kind": "إعلانات: قسم المقاولات وطلبات الأفراد"},
+]
+
+PLATFORM_QUERIES = [
+    # طلبات مشاريع (صاحب مشروع يبحث عن مقاول أو مكتب)
+    "site:batengate.com طلب عرض سعر مشروع الرياض",
+    "site:batengate.com مقاول باطن مشروع",
+    "site:contractor.sa مشروع الرياض",
+    "site:contractor.sa تصميم مكتب هندسي",
+    "site:muqawalatgate.com مطلوب مقاول",
+    "site:kayanex.sa مشروع",
+    "site:moqawleen.net مطلوب مقاول الرياض",
+    "site:mourjan.com مطلوب مقاول الرياض",
+    "site:mourjan.com مطلوب مكتب هندسي الرياض",
+    "site:haraj.com.sa مطلوب مقاول بناء الرياض",
+    "site:haraj.com.sa مطلوب مقاول عظم فيلا",
+    # مقاولون نشطون (عملاء لخدماتنا للمقاولين)
+    "site:mourjan.com شركة مقاولات الرياض مصنفة",
+    "site:muqawil.org مقاول الرياض",
+    "site:muqawil.org تحالف مقاولين مشروع",
+    "site:protenders.com Riyadh project contractor",
+    "site:protenders.com Saudi villa residential project",
+    # منافسات وفرص
+    "site:monaqsat.com منافسة تصميم وإشراف",
+    "site:monaqsat.com منافسة إنشاء مبنى الرياض",
+    "site:furas.momah.gov.sa فرصة استثمارية الرياض",
+]
+PLATFORM_QUERIES_PER_RUN = 6
+
+
 # ---------- تعديلات المساعد (agents/settings.json) ----------
 def _apply_settings():
     import json as _json
@@ -275,6 +320,7 @@ def _apply_settings():
     g["TENDER_QUERIES"] = g["TENDER_QUERIES_RIYADH"] + g["TENDER_QUERIES_OTHER"]
     g["INDIVIDUAL_QUERIES"] = merge(INDIVIDUAL_QUERIES, st.get("extra_individual_queries"))
     g["AWARD_QUERIES"] = merge(AWARD_QUERIES, st.get("extra_award_queries"))
+    g["PLATFORM_QUERIES"] = merge(PLATFORM_QUERIES, st.get("extra_platform_queries"))
     if isinstance(st.get("draft_min_score"), int):
         g["DRAFT_MIN_SCORE"] = max(0, min(100, st["draft_min_score"]))
     if isinstance(st.get("riyadh_score_bonus"), int):

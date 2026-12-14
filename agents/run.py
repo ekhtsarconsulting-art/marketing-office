@@ -276,6 +276,72 @@ def tender_analyst(o):
     return items
 
 
+PLATFORM_PROMPT = """أنت أخصائي رصد فرص لمكتب استشارات هندسية في الرياض يقدم: {services}.
+هذه نتائج بحث من منصات المقاولات السعودية (مقاول، باطن، مرجان، مركز المقاول، حراج، مناقصات، وغيرها).
+استخرج فقط:
+1) طلبات مشاريع حقيقية: صاحب مشروع (فرد أو شركة أو جهة) يطلب مقاولًا أو مكتبًا هندسيًا أو عرض سعر لتصميم/إشراف/بناء/ترميم. هذه أهم فرصة.
+2) شركات مقاولات سعودية نشطة بالاسم (تعلن عن أعمالها أو فازت بمشروع أو دخلت تحالفًا) لأنها تحتاج مخططات تنفيذية وحصر كميات وإشرافًا ودعمًا هندسيًا.
+3) منافسات أو فرص استثمارية بلدية محددة تحتاج تصميمًا أو رخصًا.
+تجاهل: إعلانات المكاتب الهندسية المنافسة، وإعلانات العمالة والمعدات ومواد البناء، والصفحات العامة للمنصة، وأي شيء خارج السعودية.
+قاعدة صارمة: لا تخترع اسمًا. إذا كان صاحب الطلب فردًا بلا اسم فاكتب name بالشكل «طالب خدمة على <اسم المنصة>: <الحاجة باختصار>». لا تخمّن المدينة.
+النتائج:
+{items}
+أعد JSON فقط: [{{"index": رقم النتيجة, "kind": "request|contractor|tender", "name": "...", "type": "developer|contractor|government|individual|other",
+  "project": "وصف المشروع أو الطلب باختصار", "city": "المدينة أو فارغ", "signal": "لماذا هذه فرصة لنا (جملة)", "services": ["الخدمات المناسبة من قائمتنا"]}}]
+أعد [] إذا لا يوجد شيء مناسب."""
+
+
+def platform_name(url):
+    host = urllib.parse.urlparse(url).netloc.lower().removeprefix("www.")
+    for p in getattr(config, "CONTRACTING_PLATFORMS", []):
+        if host == p["domain"] or host.endswith("." + p["domain"]):
+            return p["name"]
+    return host
+
+
+def platform_scout(o):
+    """فهد: يبحث في منصات المقاولات السعودية عن طلبات مشاريع ومقاولين نشطين (مصدرنا الأول)."""
+    qs = rotate(getattr(config, "PLATFORM_QUERIES", []), o.s["run_count"], getattr(config, "PLATFORM_QUERIES_PER_RUN", 6))
+    if not qs:
+        return []
+    o.work("tender", "يبحث في منصات المقاولات (مقاول، باطن، مرجان، مركز المقاول، حراج…)")
+    results, seen = [], set()
+    for q in qs:
+        for it in individuals.ddg(q):
+            url = it["url"]
+            if url in seen or not url.startswith("http") or o.seen(url):
+                continue
+            seen.add(url)
+            it["platform"] = platform_name(url)
+            results.append(it)
+        time.sleep(3)
+    results = results[:30]
+    if not results:
+        o.log("tender", "لم أجد صفحات جديدة على منصات المقاولات هذه الدورة")
+        return []
+    listing = "\n".join(f"{i}. [{r['platform']}] {r['title']} — {r['snippet'][:300]}" for i, r in enumerate(results))
+    try:
+        rows, _ = gemini.ask(PLATFORM_PROMPT.format(services="، ".join(config.COMPANY["services"]), items=listing))
+    except Exception as e:  # noqa: BLE001
+        o.log("tender", f"منصات المقاولات: {friendly_error(e)}")
+        return []  # النتائج غير المعالجة تبقى للدورة القادمة
+    found, kinds = [], {"request": 0, "contractor": 0, "tender": 0}
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or not isinstance(r.get("index"), int) or not 0 <= r["index"] < len(results):
+            continue
+        src = results[r["index"]]
+        kinds[r.get("kind")] = kinds.get(r.get("kind"), 0) + 1
+        if r.get("kind") == "tender" and r.get("type") in (None, "", "other"):
+            r["type"] = "government"
+        found.append({**r, "country": "السعودية", "source_url": src["url"],
+                      "source_title": f"منصة {src['platform']}: {src['title']}"[:200]})
+    for r in results:
+        o.mark(r["url"])
+    o.log("tender", f"منصات المقاولات: راجعت {len(results)} صفحة ووجدت {kinds.get('request', 0)} طلب مشروع، "
+                    f"{kinds.get('contractor', 0)} مقاولًا نشطًا، {kinds.get('tender', 0)} منافسة/فرصة", "result")
+    return found
+
+
 EXTRACT_PROMPT = """أنت أخصائي توليد عملاء لمكتب استشارات هندسية في السعودية يقدم: {services}.
 هذه عناوين أخبار حديثة. استخرج منها فقط الجهات التي قد تحتاج خدماتنا الآن أو قريبًا
 (مالك مشروع، مطور عقاري، مقاول فاز بعقد ويحتاج دعمًا هندسيًا أو إشرافًا أو مخططات تنفيذية، مالك مبنى يحتاج ترميمًا أو تقييمًا، مصنع أو منشأة تتوسع، جهة حكومية طرحت منافسة تصميم/إشراف/إنشاء/صيانة).
@@ -738,8 +804,9 @@ def run():
         o.log("crm", f"صححت مدينة {fixed} عميلًا لم تكن مدينتهم مذكورة في المصدر (صارت «غير محدد» حتى نتأكد من مقرهم)")
     try:
         bd_manager(o, "start")
+        rows = platform_scout(o)  # منصات المقاولات أولًا
         news = research_analyst(o) + tender_analyst(o)
-        rows = lead_gen_specialist(o, news)
+        rows += lead_gen_specialist(o, news)
         crm_coordinator(o, rows)
         individual_requests(o)
         qualification_specialist(o)
@@ -753,7 +820,10 @@ def run():
         state["settings_view"] = {  # يراها المساعد في اللوحة ليعرف الإعدادات الحالية
             "services": config.COMPANY["services"], "news_queries": config.NEWS_QUERIES,
             "tender_queries": config.TENDER_QUERIES, "award_queries": getattr(config, "AWARD_QUERIES", []),
-            "individual_queries": getattr(config, "INDIVIDUAL_QUERIES", []), "draft_min_score": config.DRAFT_MIN_SCORE,
+            "individual_queries": getattr(config, "INDIVIDUAL_QUERIES", []),
+            "platform_queries": getattr(config, "PLATFORM_QUERIES", []),
+            "platforms": [p["name"] + " (" + p["domain"] + ")" for p in getattr(config, "CONTRACTING_PLATFORMS", [])],
+            "draft_min_score": config.DRAFT_MIN_SCORE,
             "riyadh_score_bonus": getattr(config, "RIYADH_SCORE_BONUS", 15), "trusted_sources": getattr(config, "TRUSTED_NEWS_DOMAINS", []),
         }
         state["next_run_at"] = iso(now() + timedelta(hours=RUN_INTERVAL_HOURS))
